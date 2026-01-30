@@ -1,0 +1,14 @@
+# Copyright (C) 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
+"""AMD (XLNX) Boot Image Loader package.
+
+This package provides functionality for loading and processing AMD FPGA boot images.
+"""
+
+__version__ = "0.1.0"
+__author__ = "Advanced Micro Devices, Inc."
+
+from .loader import BootImageLoader
+
+__all__ = ["BootImageLoader"]
