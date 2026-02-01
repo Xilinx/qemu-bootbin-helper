@@ -4,8 +4,15 @@
 """Zynq boot image loader module."""
 
 from typing import Optional
+from enum import IntEnum
 import struct
-from .loader import BootImageLoader, BootHeader, ImageHeaderTable, ImageHeader, PartitionHeader
+from .loader import (
+    BootImageLoader,
+    BootHeader,
+    ImageHeaderTable,
+    ImageHeader,
+    PartitionHeader,
+)
 
 
 class ZynqBootHeader(BootHeader):
@@ -61,7 +68,44 @@ class ZynqImageHeader(ImageHeader):
 
 class ZynqPartitionHeader(PartitionHeader):
     """Zynq-specific partition header."""
-    
+
+    class PartitionOwner(IntEnum):
+        """Partition owner types (bits 17:16)."""
+        FSBL = 0
+        UBOOT = 1
+        RESERVED_2 = 2
+        RESERVED_3 = 3
+
+    class ChecksumType(IntEnum):
+        """Checksum types (bits 14:12)."""
+        NONE = 0
+        MD5 = 1
+        RESERVED_2 = 2
+        RESERVED_3 = 3
+        RESERVED_4 = 4
+        RESERVED_5 = 5
+        RESERVED_6 = 6
+        RESERVED_7 = 7
+
+    class DestinationDevice(IntEnum):
+        """Destination device types (bits 7:4)."""
+        NONE = 0
+        PS = 1
+        PL = 2
+        INT = 3
+        RESERVED_4 = 4
+        RESERVED_5 = 5
+        RESERVED_6 = 6
+        RESERVED_7 = 7
+        RESERVED_8 = 8
+        RESERVED_9 = 9
+        RESERVED_10 = 10
+        RESERVED_11 = 11
+        RESERVED_12 = 12
+        RESERVED_13 = 13
+        RESERVED_14 = 14
+        RESERVED_15 = 15
+
     def __init__(self):
         """Initialize the Zynq partition header."""
         super().__init__()
@@ -76,8 +120,59 @@ class ZynqPartitionHeader(PartitionHeader):
         self.checksum_word_offset: Optional[int] = None  # 0x20
         self.image_header_word_offset: Optional[int] = None  # 0x24
         self.authentication_certificate_word_offset: Optional[int] = None  # 0x28
-        # Reserved 0x2C-0x38 (13 bytes)
+        # Reserved 0x2C-0x38 (16 bytes)
         self.header_checksum: Optional[int] = None  # 0x3C
+
+    def get_partition_owner(self) -> 'ZynqPartitionHeader.PartitionOwner':
+        """Extract partition owner from attribute bits (bits 17:16).
+        
+        Returns:
+            PartitionOwner enum value.
+        """
+        if self.attribute_bits is None:
+            return ZynqPartitionHeader.PartitionOwner.FSBL
+        return ZynqPartitionHeader.PartitionOwner((self.attribute_bits >> 16) & 0x3)
+
+    def get_rsa_signature_present(self) -> bool:
+        """Extract RSA signature present flag from attribute bits (bit 15).
+        
+        Returns:
+            True if RSA signature is present, False otherwise.
+        """
+        if self.attribute_bits is None:
+            return False
+        return bool((self.attribute_bits >> 15) & 0x1)
+
+    def get_checksum_type(self) -> 'ZynqPartitionHeader.ChecksumType':
+        """Extract checksum type from attribute bits (bits 14:12).
+        
+        Returns:
+            ChecksumType enum value.
+        """
+        if self.attribute_bits is None:
+            return ZynqPartitionHeader.ChecksumType.NONE
+        return ZynqPartitionHeader.ChecksumType((self.attribute_bits >> 12) & 0x7)
+
+    def get_destination_device(self) -> 'ZynqPartitionHeader.DestinationDevice':
+        """Extract destination device from attribute bits (bits 7:4).
+        
+        Returns:
+            DestinationDevice enum value.
+        """
+        if self.attribute_bits is None:
+            return ZynqPartitionHeader.DestinationDevice.NONE
+        return ZynqPartitionHeader.DestinationDevice((self.attribute_bits >> 4) & 0xF)
+
+    def get_attribute_summary(self) -> str:
+        """Get a human-readable summary of the attribute bits.
+        
+        Returns:
+            String describing the partition attributes.
+        """
+        return (f"Owner={self.get_partition_owner().name}, "
+                f"RSA={self.get_rsa_signature_present()}, "
+                f"Checksum={self.get_checksum_type().name}, "
+                f"Dest={self.get_destination_device().name}")
 
 
 class ZynqBootImageLoader(BootImageLoader):
@@ -202,7 +297,7 @@ class ZynqBootImageLoader(BootImageLoader):
         
         # FSBL Image Length at 0x34 (4 bytes, little-endian)
         self._safe_seek(self.image_path_offset + 0x34, 4)
-        self.boot_header.fsbl_image_length = struct.unpack('I', self.image_fd.read(4))[0]
+        self.boot_header.fsbl_image_length = struct.unpack('<I', self.image_fd.read(4))[0]
         
         # FSBL Load Address at 0x38 (4 bytes, little-endian)
         self._safe_seek(self.image_path_offset + 0x38, 4)
@@ -333,8 +428,8 @@ class ZynqBootImageLoader(BootImageLoader):
                 # Authentication Certificate Word Offset at 0x28 (4 bytes, little-endian)
                 partition_header.authentication_certificate_word_offset = struct.unpack('<I', self.image_fd.read(4))[0]
                 
-                # Reserved at 0x2C-0x38 (13 bytes)
-                _ = self.image_fd.read(13)
+                # Reserved at 0x2C-0x38 (16 bytes)
+                _ = self.image_fd.read(16)
                 
                 # Header Checksum at 0x3C (4 bytes, little-endian)
                 partition_header.header_checksum = struct.unpack('<I', self.image_fd.read(4))[0]
@@ -397,8 +492,61 @@ class ZynqBootImageLoader(BootImageLoader):
                     print(f"    Destination Execution Address: {hex(partition_header.destination_execution_address) if partition_header.destination_execution_address is not None else 'Not read'}")
                     print(f"    Data Word Offset in Image: {hex(partition_header.data_word_offset_in_image) if partition_header.data_word_offset_in_image is not None else 'Not read'}")
                     print(f"    Attribute Bits: {hex(partition_header.attribute_bits) if partition_header.attribute_bits is not None else 'Not read'}")
+                    print(f"      Owner: {partition_header.get_partition_owner().name}")
+                    print(f"      RSA Signature Present: {partition_header.get_rsa_signature_present()}")
+                    print(f"      Checksum Type: {partition_header.get_checksum_type().name}")
+                    print(f"      Destination Device: {partition_header.get_destination_device().name}")
                     print(f"    Section Count: {partition_header.section_count if partition_header.section_count is not None else 'Not read'}")
                     print(f"    Checksum Word Offset: {hex(partition_header.checksum_word_offset) if partition_header.checksum_word_offset is not None else 'Not read'}")
                     print(f"    Image Header Word Offset: {hex(partition_header.image_header_word_offset) if partition_header.image_header_word_offset is not None else 'Not read'}")
                     print(f"    Authentication Certificate Word Offset: {hex(partition_header.authentication_certificate_word_offset) if partition_header.authentication_certificate_word_offset is not None else 'Not read'}")
                     print(f"    Header Checksum: {hex(partition_header.header_checksum) if partition_header.header_checksum is not None else 'Not read'}")
+
+    def extract(self, partition: int, filename: Optional[str] = None) -> bool:
+        """Extract a partition from the boot image and write it to a file.
+        
+        Args:
+            partition: The partition index to extract.
+            filename: Optional filename to write the extracted partition to.
+                     If not provided, uses the image name from the corresponding image header.
+        
+        Returns:
+            True if the extraction was successful, False otherwise.
+        
+        Raises:
+            RuntimeError: If no image data is loaded.
+            IndexError: If the partition index is out of range.
+        """
+        if not self.image_fd:
+            raise RuntimeError("No image data loaded. Call open() first.")
+        
+        if partition < 0 or partition >= len(self.image):
+            raise IndexError(f"Partition index {partition} out of range (0-{len(self.image) - 1})")
+        
+        image_header, partition_header = self.image[partition]
+        
+        # Determine the output filename (strip null bytes if present)
+        output_filename = filename if filename else image_header.image_name
+        if not output_filename:
+            raise ValueError(f"No filename provided and partition {partition} has no image name")
+        output_filename = output_filename.replace('\x00', '')
+        
+        # Calculate byte offset from word offset
+        data_byte_offset = partition_header.data_word_offset_in_image * 4
+        
+        # Get the number of bytes to read (unencrypted partition length is already in bytes)
+        bytes_remaining = partition_header.unencrypted_partition_length * 4
+        
+        # Seek to the data location
+        self._safe_seek(self.image_path_offset + data_byte_offset, bytes_remaining)
+        
+        # Open output file and read/write in chunks
+        chunk_size = 4096
+        with open(output_filename, 'wb') as output_fd:
+            while bytes_remaining > 0:
+                read_size = min(chunk_size, bytes_remaining)
+                chunk = self.image_fd.read(read_size)
+                output_fd.write(chunk)
+                bytes_remaining -= read_size
+        
+        return True

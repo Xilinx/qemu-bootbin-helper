@@ -66,6 +66,14 @@ Examples:
         # Call debug function
         loader.debug()
         
+        # Extract each partition to the local directory
+        print(f"\nExtracting {len(loader.image)} partition(s)...")
+        for idx in range(len(loader.image)):
+            image_header, partition_header = loader.image[idx]
+            print(f"  Extracting partition {idx}: {image_header.image_name}")
+            loader.extract(idx)
+            print(f"qemu load argument: -device loader,file={image_header.image_name},addr=0x{partition_header.destination_load_address:08X},force-raw=on")
+        
         # Close the file
         loader.close()
         
