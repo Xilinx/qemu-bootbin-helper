@@ -63,6 +63,12 @@ Examples:
         # Call debug function
         loader.debug()
 
+        # Extract boot header
+        bh_filename = file_path.stem + "_bh.bin"
+        loader.dump_boot_header(bh_filename)
+        print(f"\nExtracted boot header: {bh_filename}")
+        print(f"qemu load argument: -device loader,file={bh_filename},addr=0xf201e000,force-raw=on")
+
         # Count total partitions across all images
         total_partitions = sum(len(partition_headers) for _, partition_headers in loader.image)
         print(f"\nExtracting {total_partitions} partition(s) from {len(loader.image)} image(s)...")
@@ -71,7 +77,10 @@ Examples:
             image_header, partition_headers = loader.image[img_idx]
             for part_idx, partition_header in enumerate(partition_headers):
                 # Generate filename for this partition
-                if part_idx == 0:
+                if image_header.image_name == 'pmc_subsys' and part_idx == 0:
+                    # Use plm.bin for the PLM partition
+                    filename = "plm.bin"
+                elif part_idx == 0:
                     filename = image_header.image_name
                 else:
                     # Insert partition index before file extension if present
@@ -85,7 +94,18 @@ Examples:
                 partition_type = partition_header.get_partition_type().name
                 
                 print(f"  Extracting partition {img_idx}.{part_idx}: {filename} (Type: {partition_type})")
-                loader.extract(img_idx, part_idx)
+                loader.extract(img_idx, part_idx, filename)
+                
+                # If this is the pmc_subsys (PLM) partition, also extract the PMC CDO
+                # The PMC CDO is embedded after the PLM data in the boot image
+                if image_header.image_name == 'pmc_subsys' and part_idx == 0:
+                    try:
+                        loader.dump_pmc_cdo("pmc_cdo.bin")
+                        print(f"  Extracted PMC CDO: pmc_cdo.bin")
+                        pmc_cdo_load_addr = loader.boot_header.pmc_data_load_address
+                        print(f"qemu load argument: -device loader,file=pmc_cdo.bin,addr=0x{pmc_cdo_load_addr:08x},force-raw=on")
+                    except ValueError as e:
+                        print(f"  (No PMC CDO data available: {e})")
                 
                 # Combine 64-bit load address
                 load_addr = partition_header.get_destination_load_address()

@@ -314,6 +314,128 @@ class VersalBootHeader(BootHeader):
                 f"Checksum={self.get_checksum_type().name}, "
                 f"PUF_HD={self.get_puf_hd_location().name}")
 
+    def to_bytes(self, include_smap_width: bool = False) -> bytes:
+        """Serialize the boot header to bytes.
+        
+        This method generates the binary representation of the boot header
+        suitable for writing to a boot_bh.bin file. By default, it excludes
+        the first 16 bytes (SMAP bus width detection words) as these are not
+        required by the BootROM/PLM.
+        
+        The output format matches bootgen's dump format for boot headers.
+        
+        Args:
+            include_smap_width: If True, include the 16-byte SMAP bus width
+                               detection words at the beginning. Default is False.
+        
+        Returns:
+            The boot header as bytes, starting from offset 0x10 (or 0x00 if
+            include_smap_width is True).
+        """
+        data = bytearray()
+        
+        # Optionally include SMAP bus width (0x00-0x0F, 16 bytes)
+        if include_smap_width:
+            if self.smap_bus_width:
+                data.extend(self.smap_bus_width)
+            else:
+                data.extend(bytes(16))
+        
+        # QSPI bus width / Width Detection Word (0x10, 4 bytes)
+        data.extend(struct.pack('<I', self.qspi_bus_width or self.QSPI_BUS_WIDTH))
+        
+        # Image Identification (0x14, 4 bytes)
+        data.extend(struct.pack('<I', self.image_identification or self.IMAGE_IDENTIFICATION))
+        
+        # Encryption Key Source (0x18, 4 bytes)
+        data.extend(struct.pack('<I', self.encryption_key_source or self.KEY_SOURCE_UNENCRYPTED))
+        
+        # PLM Source Offset (0x1C, 4 bytes)
+        data.extend(struct.pack('<I', self.plm_source_offset or 0))
+        
+        # PMC Data Load Address (0x20, 4 bytes)
+        data.extend(struct.pack('<I', self.pmc_data_load_address or 0))
+        
+        # PMC Data Length (0x24, 4 bytes)
+        data.extend(struct.pack('<I', self.pmc_data_length or 0))
+        
+        # Total PMC Data Length (0x28, 4 bytes)
+        data.extend(struct.pack('<I', self.total_pmc_data_length or 0))
+        
+        # PLM Length (0x2C, 4 bytes)
+        data.extend(struct.pack('<I', self.plm_length or 0))
+        
+        # Total PLM Length (0x30, 4 bytes)
+        data.extend(struct.pack('<I', self.total_plm_length or 0))
+        
+        # Boot Header Attributes (0x34, 4 bytes)
+        data.extend(struct.pack('<I', self.boot_header_attributes or 0))
+        
+        # Black Key (0x38-0x57, 32 bytes)
+        if self.black_key:
+            data.extend(self.black_key)
+        else:
+            data.extend(bytes(32))
+        
+        # Black IV (0x58-0x63, 12 bytes)
+        if self.black_iv:
+            data.extend(self.black_iv)
+        else:
+            data.extend(bytes(12))
+        
+        # Secure Header IV (0x64-0x6F, 12 bytes)
+        if self.secure_header_iv:
+            data.extend(self.secure_header_iv)
+        else:
+            data.extend(bytes(12))
+        
+        # PUF Shutter Value (0x70, 4 bytes)
+        data.extend(struct.pack('<I', self.puf_shutter_value or 0))
+        
+        # Secure Header IV for PMC Data (0x74-0x7F, 12 bytes)
+        if self.secure_header_iv_pmc_data:
+            data.extend(self.secure_header_iv_pmc_data)
+        else:
+            data.extend(bytes(12))
+        
+        # Reserved (0x80-0xC3, 68 bytes)
+        data.extend(bytes(68))
+        
+        # Meta Header Offset (0xC4, 4 bytes)
+        data.extend(struct.pack('<I', self.meta_header_offset or 0))
+        
+        # Reserved (0xC8-0x127, 96 bytes)
+        data.extend(bytes(96))
+        
+        # Register Init (0x128-0x927, 2048 bytes)
+        if self.register_init:
+            data.extend(self.register_init[:2048])
+            if len(self.register_init) < 2048:
+                data.extend(bytes(2048 - len(self.register_init)))
+        else:
+            data.extend(bytes(2048))
+        
+        # PUF Helper Data (0x928-0xF2F, 1544 bytes)
+        if self.puf_helper_data:
+            data.extend(self.puf_helper_data[:1544])
+            if len(self.puf_helper_data) < 1544:
+                data.extend(bytes(1544 - len(self.puf_helper_data)))
+        else:
+            data.extend(bytes(1544))
+        
+        # Boot Header Checksum (0xF30, 4 bytes)
+        data.extend(struct.pack('<I', self.boot_header_checksum or 0))
+        
+        # SHA3 Padding (0xF34-0xF7F, 76 bytes)
+        if self.sha3_padding:
+            data.extend(self.sha3_padding[:76])
+            if len(self.sha3_padding) < 76:
+                data.extend(bytes(76 - len(self.sha3_padding)))
+        else:
+            data.extend(bytes(76))
+        
+        return bytes(data)
+
 
 class VersalImageHeaderTable(ImageHeaderTable):
     """Versal-specific image header table."""
@@ -1638,6 +1760,107 @@ class VersalBootImageLoader(BootImageLoader):
         # Open output file and read/write in chunks
         chunk_size = 4096
         with open(output_filename, 'wb') as output_fd:
+            while bytes_remaining > 0:
+                read_size = min(chunk_size, bytes_remaining)
+                chunk = self.image_fd.read(read_size)
+                output_fd.write(chunk)
+                bytes_remaining -= read_size
+        
+        return True
+
+    def dump_boot_header(self, filename: Optional[str] = None) -> bool:
+        """Dump the boot header to a binary file (boot_bh.bin).
+        
+        This method creates a boot header binary file that can be used by
+        the BootROM/PLM. The output format matches bootgen's dump format,
+        excluding the first 16 bytes (SMAP bus width detection words) as
+        these are not required by the BootROM/PLM.
+        
+        The output file contains the boot header from offset 0x10 to 0xF7F
+        (3952 bytes total), matching the VersalBootHeaderStructure minus
+        the smapWords field.
+        
+        Args:
+            filename: Optional filename to write the boot header to.
+                     If not provided, uses the input filename with "_bh.bin" suffix.
+        
+        Returns:
+            True if the dump was successful, False otherwise.
+        
+        Raises:
+            RuntimeError: If no image data has been parsed.
+        """
+        if self.boot_header is None:
+            raise RuntimeError("No boot header available. Call parse() first.")
+        
+        # Determine the output filename
+        if filename is None:
+            if self.image_path is not None:
+                # Remove extension and add _bh.bin suffix
+                base_name = str(self.image_path)
+                if '.' in base_name:
+                    base_name = base_name.rsplit('.', 1)[0]
+                filename = f"{base_name}_bh.bin"
+            else:
+                filename = "boot_bh.bin"
+        
+        # Get the boot header bytes (excluding SMAP bus width detection)
+        boot_header_data = self.boot_header.to_bytes(include_smap_width=False)
+        
+        # Write to file
+        with open(filename, 'wb') as output_fd:
+            output_fd.write(boot_header_data)
+        
+        return True
+
+    def dump_pmc_cdo(self, filename: Optional[str] = None) -> bool:
+        """Dump the PMC CDO data to a binary file (pmc_cdo.bin).
+        
+        The PMC CDO (Configuration Data Object) is located immediately after
+        the PLM data in the boot image. This method extracts the PMC CDO data
+        based on the boot header fields.
+        
+        The PMC CDO is located at:
+            offset = plm_source_offset + plm_length
+            size = total_pmc_data_length
+        
+        Args:
+            filename: Optional filename to write the PMC CDO to.
+                     If not provided, uses "pmc_cdo.bin".
+        
+        Returns:
+            True if the dump was successful, False otherwise.
+        
+        Raises:
+            RuntimeError: If no image data has been parsed.
+            ValueError: If the PMC CDO data is not available in the PDI.
+        """
+        if self.boot_header is None:
+            raise RuntimeError("No boot header available. Call parse() first.")
+        
+        if not self.image_fd:
+            raise RuntimeError("No image data loaded. Call open() first.")
+        
+        # Check if PMC CDO data is available
+        if (self.boot_header.total_pmc_data_length is None or 
+            self.boot_header.total_pmc_data_length == 0):
+            raise ValueError("PMC_CDO partition is not available in the PDI")
+        
+        # Determine the output filename
+        if filename is None:
+            filename = "pmc_cdo.bin"
+        
+        # Calculate offset: PMC CDO is right after PLM data
+        pmc_cdo_offset = self.boot_header.plm_source_offset + self.boot_header.plm_length
+        pmc_cdo_length = self.boot_header.total_pmc_data_length
+        
+        # Seek to the PMC CDO location
+        self._safe_seek(self.image_path_offset + pmc_cdo_offset, pmc_cdo_length)
+        
+        # Read and write in chunks
+        chunk_size = 4096
+        bytes_remaining = pmc_cdo_length
+        with open(filename, 'wb') as output_fd:
             while bytes_remaining > 0:
                 read_size = min(chunk_size, bytes_remaining)
                 chunk = self.image_fd.read(read_size)
