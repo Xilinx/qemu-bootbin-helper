@@ -37,6 +37,58 @@ class ZynqBootHeader(BootHeader):
         self.image_header_table_offset: Optional[int] = None # 0x98
         self.partition_header_table_offset: Optional[int] = None # 0x9C
 
+    def compute_checksum(self) -> int:
+        """Compute the checksum over the boot header fields.
+        
+        The checksum covers words from 0x20 to 0x44 inclusive:
+        width_detection_word, header_signature, key_source, header_version,
+        source_offset, fsbl_image_length, fsbl_load_address, fsbl_execution_address,
+        total_fsbl_length, and qspi_configuration_word.
+        
+        Returns:
+            The computed checksum as a 32-bit unsigned integer.
+        """
+        # width_detection_word and header_signature are stored with byte-swap
+        # (read as big-endian, stored as little-endian bytes), so we need to
+        # reverse that to get the original file value (read as big-endian integer)
+        width_word = int.from_bytes(self.width_detection_word or b'\x00\x00\x00\x00', 'big')
+        signature_word = int.from_bytes(self.header_signature or b'\x00\x00\x00\x00', 'big')
+        # key_source is stored as raw bytes (no swap)
+        key_source_word = int.from_bytes(self.key_source or b'\x00\x00\x00\x00', 'little')
+        # header_version is stored with byte-swap like width/signature
+        header_version_word = int.from_bytes(self.header_version or b'\x00\x00\x00\x00', 'big')
+        
+        words = [
+            width_word,                          # 0x20
+            signature_word,                      # 0x24
+            key_source_word,                     # 0x28
+            header_version_word,                 # 0x2C
+            self.source_offset or 0,             # 0x30
+            self.fsbl_image_length or 0,         # 0x34
+            self.fsbl_load_address or 0,         # 0x38
+            self.fsbl_execution_address or 0,    # 0x3C
+            self.total_fsbl_length or 0,         # 0x40
+            self.qspi_configuration_word or 0,   # 0x44
+        ]
+        
+        # Sum all words and mask to 32 bits
+        checksum = sum(words) & 0xFFFFFFFF
+        
+        # Invert (one's complement)
+        checksum = (~checksum) & 0xFFFFFFFF
+        
+        return checksum
+
+    def verify_checksum(self) -> bool:
+        """Verify the boot header checksum.
+        
+        Returns:
+            True if the checksum is valid, False otherwise.
+        """
+        if self.boot_header_checksum is None:
+            return False
+        return self.compute_checksum() == self.boot_header_checksum
+
 
 class ZynqImageHeaderTable(ImageHeaderTable):
     """Zynq-specific image header table."""
@@ -173,6 +225,97 @@ class ZynqPartitionHeader(PartitionHeader):
                 f"RSA={self.get_rsa_signature_present()}, "
                 f"Checksum={self.get_checksum_type().name}, "
                 f"Dest={self.get_destination_device().name}")
+
+    def get_encrypted_partition_length_bytes(self) -> int:
+        """Get the encrypted partition length in bytes.
+        
+        The length is stored in words (4 bytes each) in the header.
+        
+        Returns:
+            The encrypted partition length in bytes.
+        """
+        if self.encrypted_partition_length is None:
+            return 0
+        return self.encrypted_partition_length * 4
+
+    def get_unencrypted_partition_length_bytes(self) -> int:
+        """Get the unencrypted partition length in bytes.
+        
+        The length is stored in words (4 bytes each) in the header.
+        
+        Returns:
+            The unencrypted partition length in bytes.
+        """
+        if self.unencrypted_partition_length is None:
+            return 0
+        return self.unencrypted_partition_length * 4
+
+    def get_total_partition_length_bytes(self) -> int:
+        """Get the total partition length in bytes.
+        
+        The length is stored in words (4 bytes each) in the header.
+        
+        Returns:
+            The total partition length in bytes.
+        """
+        if self.total_partition_word_length is None:
+            return 0
+        return self.total_partition_word_length * 4
+
+    def get_data_offset_bytes(self) -> int:
+        """Get the data offset in bytes.
+        
+        The offset is stored in words (4 bytes each) in the header.
+        
+        Returns:
+            The data offset in bytes.
+        """
+        if self.data_word_offset_in_image is None:
+            return 0
+        return self.data_word_offset_in_image * 4
+
+    def compute_checksum(self) -> int:
+        """Compute the checksum over the partition header fields.
+        
+        The checksum is the sum of all 32-bit words in the header,
+        excluding the checksum field itself (last 4 bytes).
+        
+        Returns:
+            The computed checksum as a 32-bit unsigned integer.
+        """
+        # Pack the header fields into words (excluding checksum and reserved)
+        words = [
+            self.encrypted_partition_length or 0,
+            self.unencrypted_partition_length or 0,
+            self.total_partition_word_length or 0,
+            self.destination_load_address or 0,
+            self.destination_execution_address or 0,
+            self.data_word_offset_in_image or 0,
+            self.attribute_bits or 0,
+            self.section_count or 0,
+            self.checksum_word_offset or 0,
+            self.image_header_word_offset or 0,
+            self.authentication_certificate_word_offset or 0,
+            0, 0, 0, 0,  # Reserved fields (4 words)
+        ]
+        
+        # Sum all words and mask to 32 bits
+        checksum = sum(words) & 0xFFFFFFFF
+        
+        # Invert (one's complement)
+        checksum = (~checksum) & 0xFFFFFFFF
+        
+        return checksum
+
+    def verify_checksum(self) -> bool:
+        """Verify the partition header checksum.
+        
+        Returns:
+            True if the checksum is valid, False otherwise.
+        """
+        if self.header_checksum is None:
+            return False
+        return self.compute_checksum() == self.header_checksum
 
 
 class ZynqBootImageLoader(BootImageLoader):
@@ -319,6 +462,12 @@ class ZynqBootImageLoader(BootImageLoader):
         self._safe_seek(self.image_path_offset + 0x48, 4)
         self.boot_header.boot_header_checksum = struct.unpack('<I', self.image_fd.read(4))[0]
         
+        # Verify boot header checksum
+        if not self.boot_header.verify_checksum():
+            computed = self.boot_header.compute_checksum()
+            expected = self.boot_header.boot_header_checksum
+            raise ValueError(f"Boot header checksum verification failed: computed=0x{computed:08X}, expected=0x{expected:08X}")
+        
         # User Defined Fields at 0x4C-0x97 (76 bytes)
         self._safe_seek(self.image_path_offset + 0x4C, 76)
         self.boot_header.user_defined_fields = struct.unpack('>76s', self.image_fd.read(76))[0]
@@ -434,6 +583,23 @@ class ZynqBootImageLoader(BootImageLoader):
                 # Header Checksum at 0x3C (4 bytes, little-endian)
                 partition_header.header_checksum = struct.unpack('<I', self.image_fd.read(4))[0]
                 
+                # Verify partition header checksum
+                if not partition_header.verify_checksum():
+                    raise ValueError(f"Partition header checksum verification failed for '{image_header.image_name}'")
+                
+                # Check for encrypted partition by reading the encryption header signature
+                data_byte_offset = partition_header.get_data_offset_bytes()
+                self._safe_seek(self.image_path_offset + data_byte_offset, 28)
+                encryption_header = bytes([
+                    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+                    0xBB, 0x00, 0x00, 0x00, 0x44, 0x00, 0x22, 0x11,
+                    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+                    0x66, 0x55, 0x99, 0xAA
+                ])
+                header_check = self.image_fd.read(len(encryption_header))
+                if header_check == encryption_header:
+                    raise ValueError(f"Partition '{image_header.image_name}' is encrypted. Encrypted partitions are not supported.")
+                
                 # Add tuple to list
                 self.image.append((image_header, partition_header))
                 
@@ -531,11 +697,9 @@ class ZynqBootImageLoader(BootImageLoader):
             raise ValueError(f"No filename provided and partition {partition} has no image name")
         output_filename = output_filename.replace('\x00', '')
         
-        # Calculate byte offset from word offset
-        data_byte_offset = partition_header.data_word_offset_in_image * 4
-        
-        # Get the number of bytes to read (unencrypted partition length is already in bytes)
-        bytes_remaining = partition_header.unencrypted_partition_length * 4
+        # Get byte offset and length using helper methods
+        data_byte_offset = partition_header.get_data_offset_bytes()
+        bytes_remaining = partition_header.get_unencrypted_partition_length_bytes()
         
         # Seek to the data location
         self._safe_seek(self.image_path_offset + data_byte_offset, bytes_remaining)
