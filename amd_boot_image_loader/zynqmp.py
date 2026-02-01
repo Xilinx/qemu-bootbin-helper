@@ -1106,70 +1106,20 @@ class ZynqmpBootImageLoader(BootImageLoader):
                     print(f"    Partition ID: {partition_header.partition_id if partition_header.partition_id is not None else 'Not read'}")
                     print(f"    Header Checksum: {hex(partition_header.header_checksum) if partition_header.header_checksum is not None else 'Not read'}")
 
-    def extract(self, image_index: int, partition_index: int = 0, filename: Optional[str] = None) -> bool:
-        """Extract a partition from the boot image and write it to a file.
+    def _get_first_stage_loader_length(self, data_byte_offset: int, default_length: int) -> int:
+        """Return the length for FSBL partition, or default_length otherwise.
+        
+        For ZynqMP, the FSBL (First Stage Boot Loader) partition length is stored
+        in the boot header's total_fsbl_length field.
         
         Args:
-            image_index: The image index to extract from.
-            partition_index: The partition index within the image to extract (default: 0).
-            filename: Optional filename to write the extracted partition to.
-                     If not provided, uses the image name from the corresponding image header.
+            data_byte_offset: The data offset of the current partition.
+            default_length: The default length from the partition header.
         
         Returns:
-            True if the extraction was successful, False otherwise.
-        
-        Raises:
-            RuntimeError: If no image data is loaded.
-            IndexError: If the image or partition index is out of range.
+            The FSBL length if this is the FSBL partition, otherwise default_length.
         """
-        if not self.image_fd:
-            raise RuntimeError("No image data loaded. Call open() first.")
-        
-        if image_index < 0 or image_index >= len(self.image):
-            raise IndexError(f"Image index {image_index} out of range (0-{len(self.image) - 1})")
-        
-        image_header, partition_headers = self.image[image_index]
-        
-        if partition_index < 0 or partition_index >= len(partition_headers):
-            raise IndexError(f"Partition index {partition_index} out of range (0-{len(partition_headers) - 1})")
-        
-        partition_header = partition_headers[partition_index]
-        
-        # Determine the output filename (strip null bytes if present)
-        output_filename = filename if filename else image_header.image_name
-        if not output_filename:
-            raise ValueError(f"No filename provided and image {image_index} has no image name")
-        output_filename = output_filename.replace('\x00', '')
-        
-        # For sub-partitions (partition_index > 0), append the partition index to the filename
-        if partition_index > 0 and not filename:
-            # Insert partition index before file extension if present
-            if '.' in output_filename:
-                name, ext = output_filename.rsplit('.', 1)
-                output_filename = f"{name}.{partition_index}.{ext}"
-            else:
-                output_filename = f"{output_filename}.{partition_index}"
-        
-        # Get byte offset and length using helper methods
-        data_byte_offset = partition_header.get_data_offset_bytes()
-        bytes_remaining = partition_header.get_unencrypted_partition_length_bytes()
-        
-        # For FSBL partition, use total_fsbl_length from boot header instead
-        # The FSBL is identified by matching its data offset with boot header's source_offset
         if (self.boot_header.source_offset is not None and 
             data_byte_offset == self.boot_header.source_offset):
-            bytes_remaining = self.boot_header.total_fsbl_length
-        
-        # Seek to the data location
-        self._safe_seek(self.image_path_offset + data_byte_offset, bytes_remaining)
-        
-        # Open output file and read/write in chunks
-        chunk_size = 4096
-        with open(output_filename, 'wb') as output_fd:
-            while bytes_remaining > 0:
-                read_size = min(chunk_size, bytes_remaining)
-                chunk = self.image_fd.read(read_size)
-                output_fd.write(chunk)
-                bytes_remaining -= read_size
-        
-        return True
+            return self.boot_header.total_fsbl_length
+        return default_length

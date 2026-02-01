@@ -69,9 +69,9 @@ class BootImageLoader(ABC):
             image_path: Path to the boot image file.
             image_path_offset: Offset within the image file to start reading from.  
         """
-        self.image_fd = None
-        self.image_path = image_path
-        self.image_path_offset = image_path_offset
+        self.image_fd: Optional[BinaryIO] = None
+        self.image_path: Optional[Path] = image_path
+        self.image_path_offset: int = image_path_offset
 
     def open(self, image_path: Optional[Path] = None, image_path_offset: int = 0) -> None:
         """Open a boot image from file for processing.
@@ -255,20 +255,108 @@ class BootImageLoader(ABC):
         """Output debug information about the loaded boot image."""
         pass
 
-    @abstractmethod
-    def extract(self, partition: int, filename: Optional[str] = None) -> bool:
+    def extract(self, image_index: int, partition_index: int = 0, filename: Optional[str] = None) -> bool:
         """Extract a partition from the boot image and write it to a file.
         
         Args:
-            partition: The partition index to extract.
+            image_index: The image index to extract from.
+            partition_index: The partition index within the image to extract (default: 0).
             filename: Optional filename to write the extracted partition to.
-                     If not provided, uses the partition's filename.
+                     If not provided, uses the image name from the corresponding image header.
         
         Returns:
             True if the extraction was successful, False otherwise.
         
         Raises:
             RuntimeError: If no image data is loaded.
-            IndexError: If the partition index is out of range.
+            IndexError: If the image or partition index is out of range.
+        """
+        if not self.image_fd:
+            raise RuntimeError("No image data loaded. Call open() first.")
+        
+        if image_index < 0 or image_index >= len(self.image):
+            raise IndexError(f"Image index {image_index} out of range (0-{len(self.image) - 1})")
+        
+        image_header, partition_headers = self.image[image_index]
+        
+        if partition_index < 0 or partition_index >= len(partition_headers):
+            raise IndexError(f"Partition index {partition_index} out of range (0-{len(partition_headers) - 1})")
+        
+        partition_header = partition_headers[partition_index]
+        
+        # Determine output filename
+        output_filename = self._get_output_filename(filename, image_header, partition_index)
+        
+        # Get byte offset and length
+        data_byte_offset = partition_header.get_data_offset_bytes()
+        data_length = partition_header.get_unencrypted_partition_length_bytes()
+        
+        # Device-specific override for first-stage loader partition
+        data_length = self._get_first_stage_loader_length(data_byte_offset, data_length)
+        
+        # Seek and extract
+        self._safe_seek(self.image_path_offset + data_byte_offset, data_length)
+        self._write_partition_to_file(output_filename, data_length)
+        
+        return True
+
+    def _get_output_filename(self, filename: Optional[str], image_header, partition_index: int) -> str:
+        """Generate the output filename for extraction.
+        
+        Args:
+            filename: User-provided filename, or None to use image header name.
+            image_header: The image header containing the default image name.
+            partition_index: The partition index within the image.
+        
+        Returns:
+            The output filename to use for extraction.
+        
+        Raises:
+            ValueError: If no filename can be determined.
+        """
+        output_filename = filename if filename else image_header.image_name
+        if not output_filename:
+            raise ValueError("No filename provided and image has no image name")
+        output_filename = output_filename.replace('\x00', '')
+        
+        # For sub-partitions (partition_index > 0), append the partition index to the filename
+        if partition_index > 0 and not filename:
+            if '.' in output_filename:
+                name, ext = output_filename.rsplit('.', 1)
+                output_filename = f"{name}.{partition_index}.{ext}"
+            else:
+                output_filename = f"{output_filename}.{partition_index}"
+        
+        return output_filename
+
+    @abstractmethod
+    def _get_first_stage_loader_length(self, data_byte_offset: int, default_length: int) -> int:
+        """Return the length for first-stage loader partition, or default_length otherwise.
+        
+        Override in subclasses to check for FSBL (Zynq/ZynqMP) or PLM (Versal family).
+        
+        Args:
+            data_byte_offset: The data offset of the current partition.
+            default_length: The default length from the partition header.
+        
+        Returns:
+            The length to use for extraction (may be overridden for first-stage loader).
         """
         pass
+
+    def _write_partition_to_file(self, filename: str, length: int) -> None:
+        """Write partition data to file in chunks.
+        
+        Args:
+            filename: The output filename to write to.
+            length: The number of bytes to write.
+        """
+        chunk_size = 4096
+        bytes_remaining = length
+        with open(filename, 'wb') as output_fd:
+            while bytes_remaining > 0:
+                read_size = min(chunk_size, bytes_remaining)
+                chunk = self.image_fd.read(read_size)
+                output_fd.write(chunk)
+                bytes_remaining -= read_size
+
