@@ -13,10 +13,12 @@ from .loader import BootImageLoader
 from .zynq import ZynqBootImageLoader
 from .zynqmp import ZynqmpBootImageLoader
 from .versal import VersalBootImageLoader
+from .versalnet import VersalNetBootImageLoader
 
 __all__ = [
     "BootImageLoader",
     "ZynqBootImageLoader",
     "ZynqmpBootImageLoader",
     "VersalBootImageLoader",
+    "VersalNetBootImageLoader",
 ]
