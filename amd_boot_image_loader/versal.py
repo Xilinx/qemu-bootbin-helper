@@ -1639,7 +1639,10 @@ class VersalBootImageLoader(BootImageLoader):
         if self.image:
             print(f"\nVersal Image Headers (Total: {len(self.image)}):")
             for idx, (image_header, partition_headers) in enumerate(self.image):
-                print(f"\n  Image Header #{idx}:")
+                if idx == 0:
+                    print(f"\n  Bootloader Image Header:")
+                else:
+                    print(f"\n  Image Header #{idx}:")
                 print(f"    First Partition Header: {hex(image_header.first_partition_header_offset) if image_header.first_partition_header_offset is not None else 'Not read'} (words)")
                 print(f"    Partition Count: {image_header.partition_count if image_header.partition_count is not None else 'Not read'}")
                 print(f"    Revoke ID: {image_header.revoke_id if image_header.revoke_id is not None else 'Not read'}")
@@ -1661,7 +1664,10 @@ class VersalBootImageLoader(BootImageLoader):
                 
                 # Display all Partition Headers for this image
                 for part_idx, partition_header in enumerate(partition_headers):
-                    print(f"\n  Partition Header #{idx}.{part_idx}:")
+                    if idx == 0:
+                        print(f"\n  Bootloader Partition Header:")
+                    else:
+                        print(f"\n  Partition Header #{idx}.{part_idx}:")
                     print(f"    Encrypted Partition Length: {partition_header.encrypted_partition_length if partition_header.encrypted_partition_length is not None else 'Not read'}")
                     print(f"    Unencrypted Partition Length: {partition_header.unencrypted_partition_length if partition_header.unencrypted_partition_length is not None else 'Not read'}")
                     print(f"    Total Partition Word Length: {partition_header.total_partition_word_length if partition_header.total_partition_word_length is not None else 'Not read'}")
