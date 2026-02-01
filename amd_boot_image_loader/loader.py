@@ -1,7 +1,12 @@
 # Copyright (C) 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Boot image loader module."""
+"""Boot image loader module.
+
+This module is intended to enable basic level of read-only boot image handling.
+
+Reference: https://docs.amd.com/r/en-US/ug1283-bootgen-user-guide
+"""
 
 from typing import Optional, BinaryIO
 from pathlib import Path
@@ -11,6 +16,10 @@ import struct
 
 class BootHeader(ABC):
     """Abstract base class for boot image headers."""
+    
+    # Magic and identification values
+    WIDTH_DETECTION = 0xAA995566
+    HEADER_ID_WORD = 0x584C4E58  # "XLNX" in little-endian
     
     def __init__(self):
         """Initialize the boot header."""

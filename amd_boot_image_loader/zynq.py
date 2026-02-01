@@ -1,7 +1,10 @@
 # Copyright (C) 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Zynq boot image loader module."""
+"""Zynq boot image loader module.
+
+Reference: https://docs.amd.com/r/en-US/ug1283-bootgen-user-guide
+"""
 
 from typing import Optional
 from enum import IntEnum
@@ -17,6 +20,31 @@ from .loader import (
 
 class ZynqBootHeader(BootHeader):
     """Zynq-specific boot header with additional fields."""
+    
+    # Header versions
+    VERSION_ZYNQ = 0x01010000
+    
+    # Boot header sizes and counts
+    MAX_BOOT_VECTORS = 8
+    UDF_BH_SIZE = 19  # User Defined Fields size in words
+    UDF_BH_SIZE_BYTES = 76  # User Defined Fields size in bytes
+    
+    # Boot header offsets
+    BH_ARM_VECTOR_TABLE_OFFSET = 0x00
+    BH_WIDTH_DETECTION_OFFSET = 0x20
+    BH_IDENTIFICATION_OFFSET = 0x24
+    BH_KEY_SOURCE_OFFSET = 0x28
+    BH_HEADER_VERSION_OFFSET = 0x2C
+    BH_SOURCE_OFFSET = 0x30
+    BH_FSBL_LENGTH_OFFSET = 0x34
+    BH_FSBL_LOAD_ADDR_OFFSET = 0x38
+    BH_FSBL_EXEC_ADDR_OFFSET = 0x3C
+    BH_TOTAL_FSBL_LENGTH_OFFSET = 0x40
+    BH_QSPI_CONFIG_OFFSET = 0x44
+    BH_CHECKSUM_OFFSET = 0x48
+    BH_UDF_OFFSET = 0x4C
+    BH_IHT_OFFSET = 0x98
+    BH_PHT_OFFSET = 0x9C
     
     def __init__(self):
         """Initialize the Zynq boot header."""
@@ -120,6 +148,51 @@ class ZynqImageHeader(ImageHeader):
 
 class ZynqPartitionHeader(PartitionHeader):
     """Zynq-specific partition header."""
+    
+    # Partition header reserved fields
+    PHT_RESERVED = 4  # Number of reserved words in partition header
+    
+    # Partition attribute bit shifts
+    PH_DEST_DEVICE_SHIFT = 4
+    PH_CHECKSUM_SHIFT = 12
+    PH_AC_FLAG_SHIFT = 15
+    PH_OWNER_SHIFT = 16
+    
+    # Partition attribute bit masks
+    PH_DEST_DEVICE_MASK = 0xF
+    PH_CHECKSUM_MASK = 0x7
+    PH_AC_FLAG_MASK = 0x1
+    PH_OWNER_MASK = 0x3
+    
+    # Maximum partitions
+    MAX_NUM_PARTITIONS = 14
+    
+    # Partition header offsets
+    PH_ENCRYPTED_LENGTH_OFFSET = 0x00
+    PH_UNENCRYPTED_LENGTH_OFFSET = 0x04
+    PH_TOTAL_LENGTH_OFFSET = 0x08
+    PH_LOAD_ADDR_OFFSET = 0x0C
+    PH_EXEC_ADDR_OFFSET = 0x10
+    PH_DATA_OFFSET = 0x14
+    PH_ATTRIBUTES_OFFSET = 0x18
+    PH_SECTION_COUNT_OFFSET = 0x1C
+    PH_CHECKSUM_OFFSET_FIELD = 0x20
+    PH_IH_OFFSET = 0x24
+    PH_AC_OFFSET = 0x28
+    PH_RESERVED_OFFSET = 0x2C
+    PH_HEADER_CHECKSUM_OFFSET = 0x3C
+    
+    # Partition header size
+    PARTITION_HEADER_SIZE = 64  # bytes
+    
+    # Encryption header signature (for detecting encrypted partitions)
+    ENCRYPTION_HEADER = bytes([
+        0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+        0xBB, 0x00, 0x00, 0x00, 0x44, 0x00, 0x22, 0x11,
+        0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+        0x66, 0x55, 0x99, 0xAA
+    ])
+    ENCRYPTION_HEADER_SIZE = 28
 
     class PartitionOwner(IntEnum):
         """Partition owner types (bits 17:16)."""
@@ -542,7 +615,7 @@ class ZynqBootImageLoader(BootImageLoader):
                 partition_header_offset = image_header.corresponding_partition_header * 4
                 
                 # Seek to partition header location
-                self._safe_seek(self.image_path_offset + partition_header_offset, 64)  # Partition header is 64 bytes
+                self._safe_seek(self.image_path_offset + partition_header_offset, ZynqPartitionHeader.PARTITION_HEADER_SIZE)
                 
                 # Encrypted Partition Length at 0x00 (4 bytes, little-endian)
                 partition_header.encrypted_partition_length = struct.unpack('<I', self.image_fd.read(4))[0]
@@ -589,15 +662,9 @@ class ZynqBootImageLoader(BootImageLoader):
                 
                 # Check for encrypted partition by reading the encryption header signature
                 data_byte_offset = partition_header.get_data_offset_bytes()
-                self._safe_seek(self.image_path_offset + data_byte_offset, 28)
-                encryption_header = bytes([
-                    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
-                    0xBB, 0x00, 0x00, 0x00, 0x44, 0x00, 0x22, 0x11,
-                    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
-                    0x66, 0x55, 0x99, 0xAA
-                ])
-                header_check = self.image_fd.read(len(encryption_header))
-                if header_check == encryption_header:
+                self._safe_seek(self.image_path_offset + data_byte_offset, ZynqPartitionHeader.ENCRYPTION_HEADER_SIZE)
+                header_check = self.image_fd.read(ZynqPartitionHeader.ENCRYPTION_HEADER_SIZE)
+                if header_check == ZynqPartitionHeader.ENCRYPTION_HEADER:
                     raise ValueError(f"Partition '{image_header.image_name}' is encrypted. Encrypted partitions are not supported.")
                 
                 # Add tuple to list
@@ -700,6 +767,12 @@ class ZynqBootImageLoader(BootImageLoader):
         # Get byte offset and length using helper methods
         data_byte_offset = partition_header.get_data_offset_bytes()
         bytes_remaining = partition_header.get_unencrypted_partition_length_bytes()
+        
+        # For FSBL partition, use total_fsbl_length from boot header instead
+        # The FSBL is identified by matching its data offset with boot header's source_offset
+        if (self.boot_header.source_offset is not None and 
+            data_byte_offset == self.boot_header.source_offset):
+            bytes_remaining = self.boot_header.total_fsbl_length
         
         # Seek to the data location
         self._safe_seek(self.image_path_offset + data_byte_offset, bytes_remaining)
