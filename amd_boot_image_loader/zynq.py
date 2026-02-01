@@ -1,0 +1,404 @@
+# Copyright (C) 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
+"""Zynq boot image loader module."""
+
+from typing import Optional
+import struct
+from .loader import BootImageLoader, BootHeader, ImageHeaderTable, ImageHeader, PartitionHeader
+
+
+class ZynqBootHeader(BootHeader):
+    """Zynq-specific boot header with additional fields."""
+    
+    def __init__(self):
+        """Initialize the Zynq boot header."""
+        super().__init__()
+        self.arm_vector_table: Optional[bytes] = None # 0x00 - 0x1F
+        # Width detection word at 0x20
+        # Header signature at 0x24
+        self.key_source: Optional[bytes] = None # 0x28
+        self.header_version: Optional[bytes] = None # 0x2C - 0x01010000
+        self.source_offset: Optional[int] = None # 0x30
+        self.fsbl_image_length: Optional[int] = None # 0x34
+        self.fsbl_load_address: Optional[int] = None # 0x38
+        self.fsbl_execution_address: Optional[int] = None # 0x3C
+        self.total_fsbl_length: Optional[int] = None # 0x40
+        self.qspi_configuration_word: Optional[bytes] = None # 0x44 - 0x00000001
+        self.boot_header_checksum: Optional[int] = None # 0x48
+        self.user_defined_fields: Optional[bytes] = None  # 0x4c- 0x97 - 76 bytes
+        self.image_header_table_offset: Optional[int] = None # 0x98
+        self.partition_header_table_offset: Optional[int] = None # 0x9C
+
+
+class ZynqImageHeaderTable(ImageHeaderTable):
+    """Zynq-specific image header table."""
+    
+    def __init__(self):
+        """Initialize the Zynq image header table."""
+        super().__init__()
+        self.version: Optional[bytes] = None # 0x00 - Versions 0x01010000 and 0x0102000 
+        self.count_of_image_headers: Optional[int] = None # 0x04
+        self.first_partition_header_offset: Optional[int] = None # 0x08
+        self.first_image_header_offset: Optional[int] = None # 0x0C
+        self.header_authentication_certificate_offset: Optional[int] = None # 0x10 (0x0102000 only)
+        # reserved 0x14
+
+
+class ZynqImageHeader(ImageHeader):
+    """Zynq-specific image header."""
+    
+    def __init__(self):
+        """Initialize the Zynq image header."""
+        super().__init__()
+        self.next_image_header: Optional[int] = None # 0x00
+        self.corresponding_partition_header: Optional[int] = None # 0x04
+        # Reserved 0x08 - always 0x00000000
+        self.partition_count_length: Optional[int] = None # 0x0C
+        self.image_name: Optional[str] = None # 0x10 - N: Null-terminated ASCII string
+        # Reserved to 64 byte boundary
+
+
+class ZynqPartitionHeader(PartitionHeader):
+    """Zynq-specific partition header."""
+    
+    def __init__(self):
+        """Initialize the Zynq partition header."""
+        super().__init__()
+        self.encrypted_partition_length: Optional[int] = None  # 0x00
+        self.unencrypted_partition_length: Optional[int] = None  # 0x04
+        self.total_partition_word_length: Optional[int] = None  # 0x08
+        self.destination_load_address: Optional[int] = None  # 0x0C
+        self.destination_execution_address: Optional[int] = None  # 0x10
+        self.data_word_offset_in_image: Optional[int] = None  # 0x14
+        self.attribute_bits: Optional[int] = None  # 0x18
+        self.section_count: Optional[int] = None  # 0x1C
+        self.checksum_word_offset: Optional[int] = None  # 0x20
+        self.image_header_word_offset: Optional[int] = None  # 0x24
+        self.authentication_certificate_word_offset: Optional[int] = None  # 0x28
+        # Reserved 0x2C-0x38 (13 bytes)
+        self.header_checksum: Optional[int] = None  # 0x3C
+
+
+class ZynqBootImageLoader(BootImageLoader):
+    """Zynq-specific boot image loader implementation."""
+
+    def __init__(self, image_path=None, image_path_offset=0):
+        """Initialize the Zynq boot image loader.
+        
+        Args:
+            image_path: Path to the boot image file.
+            image_path_offset: Offset within the image file to start reading from.
+        """
+        super().__init__(image_path, image_path_offset)
+        self.boot_header = ZynqBootHeader()
+        self.image_header_table = ZynqImageHeaderTable()
+        self.image = []  # List of tuples (image_header, partition_header)
+
+    def verify_magic(self) -> bool:
+        """Verify the magic bytes at offset 0x24.
+        
+        Checks for "XLNX" (0x584c4e58 in little endian) at offset 0x24.
+        
+        Returns:
+            True if the magic bytes are correct, False otherwise.
+        
+        Raises:
+            RuntimeError: If no image data is loaded.
+            ValueError: If image data is too small.
+        """
+        return super().verify_magic(0x24)
+
+    def detect_width(self) -> bool:
+        """Detect the bus width at offset 0x20.
+        
+        Detects single or double stacked flash at offset 0x20.
+        
+        Returns:
+            True if the width detection is successful, False otherwise.
+        
+        Raises:
+            RuntimeError: If no image data is loaded.
+            ValueError: If image data is too small.
+        """
+        return super().detect_width(0x20)
+
+    def _safe_seek(self, offset: int, bytes_to_read: int = 0) -> bool:
+        """Safely seek to an offset, checking bounds.
+        
+        Args:
+            offset: Absolute offset to seek to.
+            bytes_to_read: Number of bytes that will be read after seeking.
+        
+        Returns:
+            True if seek is safe, False otherwise.
+        
+        Raises:
+            IOError: If seek would go past end of file.
+        """
+        # Get file size
+        current_pos = self.image_fd.tell()
+        self.image_fd.seek(0, 2)  # Seek to end
+        file_size = self.image_fd.tell()
+        self.image_fd.seek(current_pos)  # Restore position
+        
+        # Check bounds
+        if offset < 0:
+            raise IOError(f"Invalid seek offset: {offset} (negative)")
+        if offset > file_size:
+            raise IOError(f"Seek offset {offset} exceeds file size {file_size}")
+        if bytes_to_read > 0 and (offset + bytes_to_read) > file_size:
+            raise IOError(f"Read at offset {offset} for {bytes_to_read} bytes would exceed file size {file_size}")
+        
+        self.image_fd.seek(offset)
+        return True
+
+    def parse(self):
+        """Parse the Zynq boot image.
+        
+        Returns:
+            Nothing
+        
+        Raises:
+            RuntimeError: If no image data is loaded.
+        """
+        if not self.image_fd:
+            raise RuntimeError("No image data loaded. Call open() first.")
+        
+        # Validate the boot header before reading too much
+
+        # Header Signature at 0x24 (already read by verify_magic)
+        if not self.verify_magic():
+            raise ValueError("Invalid boot image: magic bytes do not match %s" % self.boot_header.header_signature.hex())
+        
+        if not self.detect_width():
+            raise ValueError("Width detection indicates an unsupported configuration. %s" % self.boot_header.width_detection_word.hex()) 
+        
+        # Key Source at 0x28 (4 bytes)
+        self._safe_seek(self.image_path_offset + 0x28, 4)
+        self.boot_header.key_source = self.image_fd.read(4)
+        if self.boot_header.key_source != 0x00000000.to_bytes(4, 'little'):
+            raise ValueError("Unsupported encryption value: %s" % self.boot_header.key_source.hex())
+        
+        # Read ARM Vector Table at 0x00-0x1F (32 bytes)
+        self._safe_seek(self.image_path_offset + 0x00, 32)
+        word1 = struct.unpack('>I', self.image_fd.read(4))[0].to_bytes(4, 'little')
+        word2 = struct.unpack('>I', self.image_fd.read(4))[0].to_bytes(4, 'little')
+        word3 = struct.unpack('>I', self.image_fd.read(4))[0].to_bytes(4, 'little')
+        word4 = struct.unpack('>I', self.image_fd.read(4))[0].to_bytes(4, 'little')
+        word5 = struct.unpack('>I', self.image_fd.read(4))[0].to_bytes(4, 'little')
+        word6 = struct.unpack('>I', self.image_fd.read(4))[0].to_bytes(4, 'little')
+        word7 = struct.unpack('>I', self.image_fd.read(4))[0].to_bytes(4, 'little')
+        word8 = struct.unpack('>I', self.image_fd.read(4))[0].to_bytes(4, 'little')
+        self.boot_header.arm_vector_table = word1 + word2 + word3 + word4 + word5 + word6 + word7 + word8
+
+        # Header Version at 0x2C (4 bytes)
+        self._safe_seek(self.image_path_offset + 0x2C, 4)
+        self.boot_header.header_version = struct.unpack('>I', self.image_fd.read(4))[0].to_bytes(4, 'little')
+        
+        # Source Offset at 0x30 (4 bytes, little-endian)
+        self._safe_seek(self.image_path_offset + 0x30, 4)
+        self.boot_header.source_offset = struct.unpack('<I', self.image_fd.read(4))[0]
+        
+        # FSBL Image Length at 0x34 (4 bytes, little-endian)
+        self._safe_seek(self.image_path_offset + 0x34, 4)
+        self.boot_header.fsbl_image_length = struct.unpack('I', self.image_fd.read(4))[0]
+        
+        # FSBL Load Address at 0x38 (4 bytes, little-endian)
+        self._safe_seek(self.image_path_offset + 0x38, 4)
+        self.boot_header.fsbl_load_address = struct.unpack('<I', self.image_fd.read(4))[0]
+        
+        # FSBL Execution Address at 0x3C (4 bytes, little-endian)
+        self._safe_seek(self.image_path_offset + 0x3C, 4)
+        self.boot_header.fsbl_execution_address = struct.unpack('<I', self.image_fd.read(4))[0]
+        
+        # Total FSBL Length at 0x40 (4 bytes, little-endian)
+        self._safe_seek(self.image_path_offset + 0x40, 4)
+        self.boot_header.total_fsbl_length = struct.unpack('<I', self.image_fd.read(4))[0]
+        
+        # QSPI Configuration Word at 0x44 (4 bytes)
+        self._safe_seek(self.image_path_offset + 0x44, 4)
+        self.boot_header.qspi_configuration_word = struct.unpack('<I', self.image_fd.read(4))[0]
+        
+        # Boot Header Checksum at 0x48 (4 bytes, little-endian)
+        self._safe_seek(self.image_path_offset + 0x48, 4)
+        self.boot_header.boot_header_checksum = struct.unpack('<I', self.image_fd.read(4))[0]
+        
+        # User Defined Fields at 0x4C-0x97 (76 bytes)
+        self._safe_seek(self.image_path_offset + 0x4C, 76)
+        self.boot_header.user_defined_fields = struct.unpack('>76s', self.image_fd.read(76))[0]
+        
+        # Image Header Table Offset at 0x98 (4 bytes, little-endian)
+        self._safe_seek(self.image_path_offset + 0x98, 4)
+        self.boot_header.image_header_table_offset = struct.unpack('<I', self.image_fd.read(4))[0]
+        
+        # Partition Header Table Offset at 0x9C (4 bytes, little-endian)
+        self._safe_seek(self.image_path_offset + 0x9C, 4)
+        self.boot_header.partition_header_table_offset = struct.unpack('<I', self.image_fd.read(4))[0] 
+        # Load Image Header Table
+        if self.boot_header.image_header_table_offset is not None:
+            # Seek to Image Header Table offset
+            self._safe_seek(self.image_path_offset + self.boot_header.image_header_table_offset, 20)
+            
+            # Version (4 bytes)
+            self.image_header_table.version = struct.unpack('<I', self.image_fd.read(4))[0]
+            
+            # Count of Image Headers (4 bytes, little-endian)
+            self.image_header_table.count_of_image_headers = struct.unpack('<I', self.image_fd.read(4))[0]
+            
+            # First Partition Header Offset (4 bytes, little-endian)
+            self.image_header_table.first_partition_header_offset = struct.unpack('<I', self.image_fd.read(4))[0]
+            
+            # First Image Header Offset (4 bytes, little-endian)
+            self.image_header_table.first_image_header_offset = struct.unpack('<I', self.image_fd.read(4))[0]
+            
+            if self.image_header_table.version == 0x01020000:
+                # Header Authentication Certificate Offset (4 bytes, little-endian)
+                self.image_header_table.header_authentication_certificate_offset = struct.unpack('<I', self.image_fd.read(4))[0]
+            else:
+                self.image_header_table.header_authentication_certificate_offset = None
+
+        # Load Image Headers and corresponding Partition Headers
+        if self.image_header_table.first_image_header_offset is not None:
+            current_offset = self.image_header_table.first_image_header_offset * 4 # Word to byte offset
+            
+            while current_offset != 0 and current_offset != 0xffffffff:
+                # Create a new image header instance
+                image_header = ZynqImageHeader()
+                
+                # Seek to current image header offset
+                self._safe_seek(self.image_path_offset + current_offset, 20)  # At least 20 bytes needed for header fields
+                
+                # Next Image Header Offset (4 bytes, little-endian)
+                image_header.next_image_header = struct.unpack('<I', self.image_fd.read(4))[0]
+                
+                # Corresponding Partition Header (4 bytes, little-endian)
+                image_header.corresponding_partition_header = struct.unpack('<I', self.image_fd.read(4))[0]
+                
+                # Reserved (4 bytes)
+                _ = self.image_fd.read(4)
+                
+                # Partition Count (4 bytes, little-endian)
+                image_header.partition_count_length = struct.unpack('<I', self.image_fd.read(4))[0]
+                
+                # Image Name (null-terminated ASCII string)
+                image_name_bytes = b''
+                while True:
+                    word = struct.unpack('>I', self.image_fd.read(4))[0].to_bytes(4, 'little')
+                    if word[0:1] == b'\x00' and word[1:2] == b'\x00' and word[2:3] == b'\x00' and word[3:4] == b'\x00':
+                        break
+                    image_name_bytes += word
+                
+                image_header.image_name = image_name_bytes.decode('ascii', errors='ignore')
+                
+                # Load corresponding partition header
+                partition_header = ZynqPartitionHeader()
+                
+                # Convert word offset to byte offset
+                partition_header_offset = image_header.corresponding_partition_header * 4
+                
+                # Seek to partition header location
+                self._safe_seek(self.image_path_offset + partition_header_offset, 64)  # Partition header is 64 bytes
+                
+                # Encrypted Partition Length at 0x00 (4 bytes, little-endian)
+                partition_header.encrypted_partition_length = struct.unpack('<I', self.image_fd.read(4))[0]
+                
+                # Unencrypted Partition Length at 0x04 (4 bytes, little-endian)
+                partition_header.unencrypted_partition_length = struct.unpack('<I', self.image_fd.read(4))[0]
+                
+                # Total Partition Word Length at 0x08 (4 bytes, little-endian)
+                partition_header.total_partition_word_length = struct.unpack('<I', self.image_fd.read(4))[0]
+                
+                # Destination Load Address at 0x0C (4 bytes, little-endian)
+                partition_header.destination_load_address = struct.unpack('<I', self.image_fd.read(4))[0]
+                
+                # Destination Execution Address at 0x10 (4 bytes, little-endian)
+                partition_header.destination_execution_address = struct.unpack('<I', self.image_fd.read(4))[0]
+                
+                # Data Word Offset in Image at 0x14 (4 bytes, little-endian)
+                partition_header.data_word_offset_in_image = struct.unpack('<I', self.image_fd.read(4))[0]
+                
+                # Attribute Bits at 0x18 (4 bytes, little-endian)
+                partition_header.attribute_bits = struct.unpack('<I', self.image_fd.read(4))[0]
+                
+                # Section Count at 0x1C (4 bytes, little-endian)
+                partition_header.section_count = struct.unpack('<I', self.image_fd.read(4))[0]
+                
+                # Checksum Word Offset at 0x20 (4 bytes, little-endian)
+                partition_header.checksum_word_offset = struct.unpack('<I', self.image_fd.read(4))[0]
+                
+                # Image Header Word Offset at 0x24 (4 bytes, little-endian)
+                partition_header.image_header_word_offset = struct.unpack('<I', self.image_fd.read(4))[0]
+                
+                # Authentication Certificate Word Offset at 0x28 (4 bytes, little-endian)
+                partition_header.authentication_certificate_word_offset = struct.unpack('<I', self.image_fd.read(4))[0]
+                
+                # Reserved at 0x2C-0x38 (13 bytes)
+                _ = self.image_fd.read(13)
+                
+                # Header Checksum at 0x3C (4 bytes, little-endian)
+                partition_header.header_checksum = struct.unpack('<I', self.image_fd.read(4))[0]
+                
+                # Add tuple to list
+                self.image.append((image_header, partition_header))
+                
+                # Move to next image header (0 means this was the last one)
+                current_offset = image_header.next_image_header * 4 # Word to byte offset
+
+        return
+
+    def debug(self):
+        """Output debug information about the loaded Zynq boot image."""
+        if not self.image_fd:
+            raise RuntimeError("No image data loaded. Call open() first.")
+        
+        print("Zynq Boot Image Header:")
+        print(f"  ARM Vector Table: {self.boot_header.arm_vector_table.hex() if self.boot_header.arm_vector_table else 'Not read'}")
+        print(f"  Width Detection Word: {self.boot_header.width_detection_word.hex() if self.boot_header.width_detection_word else 'Not read'}")
+        print(f"  Header Signature: {self.boot_header.header_signature.hex() if self.boot_header.header_signature else 'Not read'}")
+        print(f"  Key Source: {self.boot_header.key_source.hex() if self.boot_header.key_source else 'Not read'}")
+        print(f"  Header Version: {self.boot_header.header_version if self.boot_header.header_version else 'Not read'}")
+        print(f"  Source Offset: {self.boot_header.source_offset if self.boot_header.source_offset is not None else 'Not read'}")
+        print(f"  FSBL Image Length: {self.boot_header.fsbl_image_length if self.boot_header.fsbl_image_length is not None else 'Not read'}")
+        print(f"  FSBL Load Address: {self.boot_header.fsbl_load_address if self.boot_header.fsbl_load_address is not None else 'Not read'}")
+        print(f"  FSBL Execution Address: {self.boot_header.fsbl_execution_address if self.boot_header.fsbl_execution_address is not None else 'Not read'}")
+        print(f"  Total FSBL Length: {self.boot_header.total_fsbl_length if self.boot_header.total_fsbl_length is not None else 'Not read'}")
+        print(f"  QSPI Configuration Word: {hex(self.boot_header.qspi_configuration_word) if self.boot_header.qspi_configuration_word else 'Not read'}")
+        print(f"  Boot Header Checksum: {self.boot_header.boot_header_checksum if self.boot_header.boot_header_checksum is not None else 'Not read'}")
+        print(f"  User Defined Fields: {self.boot_header.user_defined_fields if self.boot_header.user_defined_fields else 'Not read'}")
+        print(f"  Image Header Table Offset: {hex(self.boot_header.image_header_table_offset) if self.boot_header.image_header_table_offset is not None else 'Not read'}")
+        print(f"  Partition Header Table Offset: {hex(self.boot_header.partition_header_table_offset) if self.boot_header.partition_header_table_offset is not None else 'Not read'}")
+        
+        if self.boot_header.image_header_table_offset:
+            print("\nZynq Image Header Table:")
+            print(f"  Version: {hex(self.image_header_table.version) if self.image_header_table.version else 'Not read'}")
+            print(f"  Count of Image Headers: {self.image_header_table.count_of_image_headers if self.image_header_table.count_of_image_headers is not None else 'Not read'}")
+            print(f"  First Partition Header Offset: {hex(self.image_header_table.first_partition_header_offset) if self.image_header_table.first_partition_header_offset is not None else 'Not read'}")
+            print(f"  First Image Header Offset: {hex(self.image_header_table.first_image_header_offset) if self.image_header_table.first_image_header_offset is not None else 'Not read'}")
+            print(f"  Header Authentication Certificate Offset: {self.image_header_table.header_authentication_certificate_offset if self.image_header_table.header_authentication_certificate_offset is not None else 'Not read'}")
+        
+        # Display Image Headers
+        if self.image:
+            print(f"\nZynq Image Headers (Total: {len(self.image)}):")
+            for idx, (image_header, partition_header) in enumerate(self.image):
+                print(f"\n  Image Header #{idx}:")
+                print(f"    Next Image Header: {hex(image_header.next_image_header) if image_header.next_image_header is not None else 'Not read'}")
+                print(f"    Corresponding Partition Header: {hex(image_header.corresponding_partition_header) if image_header.corresponding_partition_header is not None else 'Not read'}")
+                print(f"    Partition Count Length: {image_header.partition_count_length if image_header.partition_count_length is not None else 'Not read'}")
+                print(f"    Image Name: '{image_header.image_name if image_header.image_name else 'Not read'}'")
+                
+                # Display Partition Header
+                if partition_header:
+                    print(f"\n  Partition Header #{idx}:")
+                    print(f"    Encrypted Partition Length: {partition_header.encrypted_partition_length if partition_header.encrypted_partition_length is not None else 'Not read'}")
+                    print(f"    Unencrypted Partition Length: {partition_header.unencrypted_partition_length if partition_header.unencrypted_partition_length is not None else 'Not read'}")
+                    print(f"    Total Partition Word Length: {partition_header.total_partition_word_length if partition_header.total_partition_word_length is not None else 'Not read'}")
+                    print(f"    Destination Load Address: {hex(partition_header.destination_load_address) if partition_header.destination_load_address is not None else 'Not read'}")
+                    print(f"    Destination Execution Address: {hex(partition_header.destination_execution_address) if partition_header.destination_execution_address is not None else 'Not read'}")
+                    print(f"    Data Word Offset in Image: {hex(partition_header.data_word_offset_in_image) if partition_header.data_word_offset_in_image is not None else 'Not read'}")
+                    print(f"    Attribute Bits: {hex(partition_header.attribute_bits) if partition_header.attribute_bits is not None else 'Not read'}")
+                    print(f"    Section Count: {partition_header.section_count if partition_header.section_count is not None else 'Not read'}")
+                    print(f"    Checksum Word Offset: {hex(partition_header.checksum_word_offset) if partition_header.checksum_word_offset is not None else 'Not read'}")
+                    print(f"    Image Header Word Offset: {hex(partition_header.image_header_word_offset) if partition_header.image_header_word_offset is not None else 'Not read'}")
+                    print(f"    Authentication Certificate Word Offset: {hex(partition_header.authentication_certificate_word_offset) if partition_header.authentication_certificate_word_offset is not None else 'Not read'}")
+                    print(f"    Header Checksum: {hex(partition_header.header_checksum) if partition_header.header_checksum is not None else 'Not read'}")
