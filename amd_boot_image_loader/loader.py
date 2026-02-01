@@ -59,8 +59,8 @@ class Partition(ABC):
         pass
 
 
-class BootImageLoader:
-    """Handles loading and processing of AMD boot images."""
+class BootImageLoader(ABC):
+    """Abstract base class for loading and processing AMD boot images."""
 
     def __init__(self, image_path: Optional[Path] = None, image_path_offset: int = 0):
         """Initialize the boot image loader.
@@ -182,9 +182,10 @@ class BootImageLoader:
         """
         pass
 
-    def verify_magic(self, offset: int) -> bool:
+    def _verify_magic_at_offset(self, offset: int) -> bool:
         """Verify the magic bytes at the specified offset.
         
+        Helper method for subclasses to use in their verify_magic() implementation.
         Checks for "XLNX" (0x584c4e58 in little endian) at the given offset.
         
         Args:
@@ -222,8 +223,10 @@ class BootImageLoader:
         """
         pass
 
-    def detect_width(self, offset: int) -> bool:
+    def _detect_width_at_offset(self, offset: int) -> bool:
         """Detect single or double stacked flash.
+        
+        Helper method for subclasses to use in their detect_width() implementation.
         
         Args:
             offset: Byte offset to read the width information from.

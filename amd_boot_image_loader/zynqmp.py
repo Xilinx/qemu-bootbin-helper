@@ -738,7 +738,7 @@ class ZynqmpBootImageLoader(BootImageLoader):
             RuntimeError: If no image data is loaded.
             ValueError: If image data is too small.
         """
-        return super().verify_magic(0x24)
+        return self._verify_magic_at_offset(0x24)
 
     def detect_width(self) -> bool:
         """Detect the bus width at offset 0x20.
@@ -752,7 +752,7 @@ class ZynqmpBootImageLoader(BootImageLoader):
             RuntimeError: If no image data is loaded.
             ValueError: If image data is too small.
         """
-        return super().detect_width(0x20)
+        return self._detect_width_at_offset(0x20)
 
     def parse(self):
         """Parse the Zynqmp boot image.

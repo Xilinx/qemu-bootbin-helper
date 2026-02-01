@@ -1206,7 +1206,7 @@ class VersalBootImageLoader(BootImageLoader):
             RuntimeError: If no image data is loaded.
             ValueError: If image data is too small.
         """
-        return super().verify_magic(0x14)
+        return self._verify_magic_at_offset(0x14)
 
     def detect_width(self) -> bool:
         """Detect the bus width at offset 0x10.
@@ -1220,7 +1220,7 @@ class VersalBootImageLoader(BootImageLoader):
             RuntimeError: If no image data is loaded.
             ValueError: If image data is too small.
         """
-        return super().detect_width(0x10)
+        return self._detect_width_at_offset(0x10)
 
     def parse(self):
         """Parse the Versal boot image (PDI).
