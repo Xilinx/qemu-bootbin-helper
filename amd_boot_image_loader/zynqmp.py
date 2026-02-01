@@ -754,36 +754,6 @@ class ZynqmpBootImageLoader(BootImageLoader):
         """
         return super().detect_width(0x20)
 
-    def _safe_seek(self, offset: int, bytes_to_read: int = 0) -> bool:
-        """Safely seek to an offset, checking bounds.
-        
-        Args:
-            offset: Absolute offset to seek to.
-            bytes_to_read: Number of bytes that will be read after seeking.
-        
-        Returns:
-            True if seek is safe, False otherwise.
-        
-        Raises:
-            IOError: If seek would go past end of file.
-        """
-        # Get file size
-        current_pos = self.image_fd.tell()
-        self.image_fd.seek(0, 2)  # Seek to end
-        file_size = self.image_fd.tell()
-        self.image_fd.seek(current_pos)  # Restore position
-        
-        # Check bounds
-        if offset < 0:
-            raise IOError(f"Invalid seek offset: {offset} (negative)")
-        if offset > file_size:
-            raise IOError(f"Seek offset {offset} exceeds file size {file_size}")
-        if bytes_to_read > 0 and (offset + bytes_to_read) > file_size:
-            raise IOError(f"Read at offset {offset} for {bytes_to_read} bytes would exceed file size {file_size}")
-        
-        self.image_fd.seek(offset)
-        return True
-
     def parse(self):
         """Parse the Zynqmp boot image.
         
@@ -887,7 +857,8 @@ class ZynqmpBootImageLoader(BootImageLoader):
         
         # Obfuscated/Black Key IV at 0xAC-0xB7 (12 bytes, 3 words)
         self._safe_seek(self.image_path_offset + 0xAC, 12)
-        self.boot_header.black_key_iv = self.image_fd.read(12) 
+        self.boot_header.black_key_iv = self.image_fd.read(12)
+
         # Load Image Header Table
         if self.boot_header.image_header_table_offset is not None:
             # Seek to Image Header Table offset

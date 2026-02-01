@@ -59,7 +59,7 @@ class ZynqBootHeader(BootHeader):
         self.fsbl_load_address: Optional[int] = None # 0x38
         self.fsbl_execution_address: Optional[int] = None # 0x3C
         self.total_fsbl_length: Optional[int] = None # 0x40
-        self.qspi_configuration_word: Optional[bytes] = None # 0x44 - 0x00000001
+        self.qspi_configuration_word: Optional[int] = None # 0x44
         self.boot_header_checksum: Optional[int] = None # 0x48
         self.user_defined_fields: Optional[bytes] = None  # 0x4c- 0x97 - 76 bytes
         self.image_header_table_offset: Optional[int] = None # 0x98
@@ -128,7 +128,7 @@ class ZynqImageHeaderTable(ImageHeaderTable):
     def __init__(self):
         """Initialize the Zynq image header table."""
         super().__init__()
-        self.version: Optional[bytes] = None # 0x00 - Versions 0x01010000 and 0x0102000 
+        self.version: Optional[int] = None # 0x00 - Versions 0x01010000 and 0x01020000
         self.count_of_image_headers: Optional[int] = None # 0x04
         self.first_partition_header_offset: Optional[int] = None # 0x08
         self.first_image_header_offset: Optional[int] = None # 0x0C
@@ -446,36 +446,6 @@ class ZynqBootImageLoader(BootImageLoader):
         """
         return super().detect_width(0x20)
 
-    def _safe_seek(self, offset: int, bytes_to_read: int = 0) -> bool:
-        """Safely seek to an offset, checking bounds.
-        
-        Args:
-            offset: Absolute offset to seek to.
-            bytes_to_read: Number of bytes that will be read after seeking.
-        
-        Returns:
-            True if seek is safe, False otherwise.
-        
-        Raises:
-            IOError: If seek would go past end of file.
-        """
-        # Get file size
-        current_pos = self.image_fd.tell()
-        self.image_fd.seek(0, 2)  # Seek to end
-        file_size = self.image_fd.tell()
-        self.image_fd.seek(current_pos)  # Restore position
-        
-        # Check bounds
-        if offset < 0:
-            raise IOError(f"Invalid seek offset: {offset} (negative)")
-        if offset > file_size:
-            raise IOError(f"Seek offset {offset} exceeds file size {file_size}")
-        if bytes_to_read > 0 and (offset + bytes_to_read) > file_size:
-            raise IOError(f"Read at offset {offset} for {bytes_to_read} bytes would exceed file size {file_size}")
-        
-        self.image_fd.seek(offset)
-        return True
-
     def parse(self):
         """Parse the Zynq boot image.
         
@@ -563,7 +533,8 @@ class ZynqBootImageLoader(BootImageLoader):
         
         # Partition Header Table Offset at 0x9C (4 bytes, little-endian)
         self._safe_seek(self.image_path_offset + 0x9C, 4)
-        self.boot_header.partition_header_table_offset = struct.unpack('<I', self.image_fd.read(4))[0] 
+        self.boot_header.partition_header_table_offset = struct.unpack('<I', self.image_fd.read(4))[0]
+
         # Load Image Header Table
         if self.boot_header.image_header_table_offset is not None:
             # Seek to Image Header Table offset

@@ -118,6 +118,36 @@ class BootImageLoader:
             self.boot_header.header_signature = None
             self.boot_header.width_detection_word = None
 
+    def _safe_seek(self, offset: int, bytes_to_read: int = 0) -> bool:
+        """Safely seek to an offset, checking bounds.
+        
+        Args:
+            offset: Absolute offset to seek to.
+            bytes_to_read: Number of bytes that will be read after seeking.
+        
+        Returns:
+            True if seek is safe, False otherwise.
+        
+        Raises:
+            IOError: If seek would go past end of file.
+        """
+        # Get file size
+        current_pos = self.image_fd.tell()
+        self.image_fd.seek(0, 2)  # Seek to end
+        file_size = self.image_fd.tell()
+        self.image_fd.seek(current_pos)  # Restore position
+        
+        # Check bounds
+        if offset < 0:
+            raise IOError(f"Invalid seek offset: {offset} (negative)")
+        if offset > file_size:
+            raise IOError(f"Seek offset {offset} exceeds file size {file_size}")
+        if bytes_to_read > 0 and (offset + bytes_to_read) > file_size:
+            raise IOError(f"Read at offset {offset} for {bytes_to_read} bytes would exceed file size {file_size}")
+        
+        self.image_fd.seek(offset)
+        return True
+
     @abstractmethod
     def verify_magic(self) -> bool:
         """Verify the magic bytes at the specified offset.
