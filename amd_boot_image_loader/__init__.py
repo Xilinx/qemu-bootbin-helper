@@ -10,5 +10,13 @@ __version__ = "0.1.0"
 __author__ = "Advanced Micro Devices, Inc."
 
 from .loader import BootImageLoader
+from .zynq import ZynqBootImageLoader
+from .zynqmp import ZynqmpBootImageLoader
+from .versal import VersalBootImageLoader
 
-__all__ = ["BootImageLoader"]
+__all__ = [
+    "BootImageLoader",
+    "ZynqBootImageLoader",
+    "ZynqmpBootImageLoader",
+    "VersalBootImageLoader",
+]
