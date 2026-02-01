@@ -36,6 +36,13 @@ Examples:
         help='Optional offset within the file (decimal or hex with 0x prefix). Default: 0'
     )
     
+    parser.add_argument(
+        '-o', '--output-dir',
+        type=str,
+        default='.',
+        help='Output directory for extracted files. Default: current directory'
+    )
+    
     args = parser.parse_args()
     
     # Parse offset (support both decimal and hex)
@@ -50,6 +57,10 @@ Examples:
     if not file_path.exists():
         print(f"Error: File not found: {args.filename}", file=sys.stderr)
         return 1
+    
+    # Create output directory if it doesn't exist
+    output_dir = Path(args.output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
     
     print(f"Loading boot image from: {args.filename}")
     if offset > 0:
@@ -82,9 +93,10 @@ Examples:
                         else:
                             filename = f"{image_header.image_name}.{part_idx}"
                     
-                    print(f"  Extracting partition {img_idx}.{part_idx}: {filename}")
-                    loader.extract(img_idx, part_idx)
-                    print(f"qemu load argument: -device loader,file={filename},addr=0x{partition_header.destination_load_address:08x},force-raw=on")
+                    output_path = output_dir / filename
+                    print(f"  Extracting partition {img_idx}.{part_idx}: {output_path}")
+                    loader.extract(img_idx, part_idx, str(output_path))
+                    print(f"qemu load argument: -device loader,file={output_path},addr=0x{partition_header.destination_load_address:08x},force-raw=on")
         
         return 0
         

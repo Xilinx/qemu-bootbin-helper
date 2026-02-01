@@ -36,6 +36,13 @@ Examples:
         help='Optional offset within the file (decimal or hex with 0x prefix). Default: 0'
     )
     
+    parser.add_argument(
+        '-o', '--output-dir',
+        type=str,
+        default='.',
+        help='Output directory for extracted files. Default: current directory'
+    )
+    
     args = parser.parse_args()
     
     # Parse offset (support both decimal and hex)
@@ -50,6 +57,10 @@ Examples:
     if not file_path.exists():
         print(f"Error: File not found: {args.filename}", file=sys.stderr)
         return 1
+    
+    # Create output directory if it doesn't exist
+    output_dir = Path(args.output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
     
     print(f"Loading VersalNet boot image (PDI) from: {args.filename}")
     if offset > 0:
@@ -66,9 +77,10 @@ Examples:
 
             # Extract boot header
             bh_filename = file_path.stem + "_bh.bin"
-            loader.dump_boot_header(bh_filename)
-            print(f"\nExtracted boot header: {bh_filename}")
-            print(f"qemu load argument: -device loader,file={bh_filename},addr=0xf201e000,force-raw=on")
+            bh_output_path = output_dir / bh_filename
+            loader.dump_boot_header(str(bh_output_path))
+            print(f"\nExtracted boot header: {bh_output_path}")
+            print(f"qemu load argument: -device loader,file={bh_output_path},addr=0xf201e000,force-raw=on")
 
             # Count total partitions across all images
             total_partitions = sum(len(partition_headers) for _, partition_headers in loader.image)
@@ -94,17 +106,19 @@ Examples:
                     # Get partition type for informational purposes
                     partition_type = partition_header.get_partition_type().name
                     
-                    print(f"  Extracting partition {img_idx}.{part_idx}: {filename} (Type: {partition_type})")
-                    loader.extract(img_idx, part_idx, filename)
+                    output_path = output_dir / filename
+                    print(f"  Extracting partition {img_idx}.{part_idx}: {output_path} (Type: {partition_type})")
+                    loader.extract(img_idx, part_idx, str(output_path))
                     
                     # If this is the pmc_subsys (PLM) partition, also extract the PMC CDO
                     # The PMC CDO is embedded after the PLM data in the boot image
                     if image_header.image_name == 'pmc_subsys' and part_idx == 0:
                         try:
-                            loader.dump_pmc_cdo("pmc_cdo.bin")
-                            print(f"  Extracted PMC CDO: pmc_cdo.bin")
+                            pmc_cdo_output_path = output_dir / "pmc_cdo.bin"
+                            loader.dump_pmc_cdo(str(pmc_cdo_output_path))
+                            print(f"  Extracted PMC CDO: {pmc_cdo_output_path}")
                             pmc_cdo_load_addr = loader.boot_header.pmc_data_load_address
-                            print(f"qemu load argument: -device loader,file=pmc_cdo.bin,addr=0x{pmc_cdo_load_addr:08x},force-raw=on")
+                            print(f"qemu load argument: -device loader,file={pmc_cdo_output_path},addr=0x{pmc_cdo_load_addr:08x},force-raw=on")
                         except ValueError as e:
                             print(f"  (No PMC CDO data available: {e})")
                     
@@ -114,7 +128,7 @@ Examples:
                     # Only print QEMU load argument for partitions with valid load addresses
                     # CFI and CDO partitions typically have 0xFFFFFFFF as load address
                     if load_addr != 0xFFFFFFFFFFFFFFFF and load_addr != 0xFFFFFFFF:
-                        print(f"qemu load argument: -device loader,file={filename},addr=0x{load_addr:016x},force-raw=on")
+                        print(f"qemu load argument: -device loader,file={output_path},addr=0x{load_addr:016x},force-raw=on")
                     else:
                         print(f"  (Configuration data - no QEMU load address)")
         
