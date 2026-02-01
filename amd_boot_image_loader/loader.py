@@ -21,7 +21,7 @@ class BootHeader(ABC):
     WIDTH_DETECTION = 0xAA995566
     HEADER_ID_WORD = 0x584C4E58  # "XLNX" in little-endian
     
-    def __init__(self):
+    def __init__(self) -> None:
         """Initialize the boot header."""
         self.width_detection_word: Optional[bytes] = None
         self.header_signature: Optional[bytes] = None
@@ -30,7 +30,7 @@ class BootHeader(ABC):
 class ImageHeaderTable(ABC):
     """Abstract base class for image header tables."""
     
-    def __init__(self):
+    def __init__(self) -> None:
         """Initialize the image header table."""
         pass
 
@@ -38,7 +38,7 @@ class ImageHeaderTable(ABC):
 class ImageHeader(ABC):
     """Abstract base class for image headers."""
     
-    def __init__(self):
+    def __init__(self) -> None:
         """Initialize the image header."""
         pass
 
@@ -46,7 +46,7 @@ class ImageHeader(ABC):
 class PartitionHeader(ABC):
     """Abstract base class for partition headers."""
     
-    def __init__(self):
+    def __init__(self) -> None:
         """Initialize the partition header."""
         pass
 
@@ -54,7 +54,7 @@ class PartitionHeader(ABC):
 class Partition(ABC):
     """Abstract base class for partitions."""
     
-    def __init__(self):
+    def __init__(self) -> None:
         """Initialize the partition."""
         pass
 
@@ -62,7 +62,7 @@ class Partition(ABC):
 class BootImageLoader(ABC):
     """Abstract base class for loading and processing AMD boot images."""
 
-    def __init__(self, image_path: Optional[Path] = None, image_path_offset: int = 0):
+    def __init__(self, image_path: Optional[Path] = None, image_path_offset: int = 0) -> None:
         """Initialize the boot image loader.
         
         Args:
@@ -73,18 +73,14 @@ class BootImageLoader(ABC):
         self.image_path = image_path
         self.image_path_offset = image_path_offset
 
-    def open(self, image_path: Optional[Path] = None, image_path_offset: int = 0):
-        """Open a boot image from file for processing
+    def open(self, image_path: Optional[Path] = None, image_path_offset: int = 0) -> None:
+        """Open a boot image from file for processing.
         
         Args:
             image_path: Path to the boot image file. If not provided,
                        uses the path from initialization.
             image_path_offset: Offset within the image file to start reading from. If not provided,
                                uses the offset from initialization.
-        
-        Returns:
-            Nothing
-    
         
         Raises:
             FileNotFoundError: If the image file doesn't exist.
@@ -106,11 +102,11 @@ class BootImageLoader(ABC):
             raise ValueError("Invalid boot image: magic bytes do not match %s" % self.boot_header.header_signature.hex())
         
     @abstractmethod
-    def parse(self):
+    def parse(self) -> None:
         """Parse the boot image."""
         pass
 
-    def close(self):
+    def close(self) -> None:
         """Close the opened boot image file."""
         if self.image_fd:
             self.image_fd.close()
@@ -255,7 +251,7 @@ class BootImageLoader(ABC):
         return self.boot_header.width_detection_word == width_value 
     
     @abstractmethod
-    def debug(self):
+    def debug(self) -> None:
         """Output debug information about the loaded boot image."""
         pass
 
