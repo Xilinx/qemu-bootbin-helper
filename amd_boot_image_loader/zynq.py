@@ -52,7 +52,7 @@ class ZynqBootHeader(BootHeader):
         self.arm_vector_table: Optional[bytes] = None # 0x00 - 0x1F
         # Width detection word at 0x20
         # Header signature at 0x24
-        self.key_source: Optional[bytes] = None # 0x28
+        self.key_source: Optional[int] = None # 0x28
         self.header_version: Optional[bytes] = None # 0x2C - 0x01010000
         self.source_offset: Optional[int] = None # 0x30
         self.fsbl_image_length: Optional[int] = None # 0x34
@@ -81,15 +81,13 @@ class ZynqBootHeader(BootHeader):
         # reverse that to get the original file value (read as big-endian integer)
         width_word = int.from_bytes(self.width_detection_word or b'\x00\x00\x00\x00', 'big')
         signature_word = int.from_bytes(self.header_signature or b'\x00\x00\x00\x00', 'big')
-        # key_source is stored as raw bytes (no swap)
-        key_source_word = int.from_bytes(self.key_source or b'\x00\x00\x00\x00', 'little')
         # header_version is stored with byte-swap like width/signature
         header_version_word = int.from_bytes(self.header_version or b'\x00\x00\x00\x00', 'big')
         
         words = [
             width_word,                          # 0x20
             signature_word,                      # 0x24
-            key_source_word,                     # 0x28
+            self.key_source or 0,                # 0x28
             header_version_word,                 # 0x2C
             self.source_offset or 0,             # 0x30
             self.fsbl_image_length or 0,         # 0x34
@@ -469,9 +467,9 @@ class ZynqBootImageLoader(BootImageLoader):
         
         # Key Source at 0x28 (4 bytes)
         self._safe_seek(self.image_path_offset + 0x28, 4)
-        self.boot_header.key_source = self.image_fd.read(4)
-        if self.boot_header.key_source != 0x00000000.to_bytes(4, 'little'):
-            raise ValueError("Unsupported encryption value: %s" % self.boot_header.key_source.hex())
+        self.boot_header.key_source = struct.unpack('<I', self.image_fd.read(4))[0]
+        if self.boot_header.key_source != 0x00000000:
+            raise ValueError("Unsupported encryption value: 0x%08X" % self.boot_header.key_source)
         
         # Read ARM Vector Table at 0x00-0x1F (32 bytes)
         self._safe_seek(self.image_path_offset + 0x00, 32)
@@ -681,7 +679,7 @@ class ZynqBootImageLoader(BootImageLoader):
         print(f"  ARM Vector Table: {self.boot_header.arm_vector_table.hex() if self.boot_header.arm_vector_table else 'Not read'}")
         print(f"  Width Detection Word: {self.boot_header.width_detection_word.hex() if self.boot_header.width_detection_word else 'Not read'}")
         print(f"  Header Signature: {self.boot_header.header_signature.hex() if self.boot_header.header_signature else 'Not read'}")
-        print(f"  Key Source: {self.boot_header.key_source.hex() if self.boot_header.key_source else 'Not read'}")
+        print(f"  Key Source: {hex(self.boot_header.key_source) if self.boot_header.key_source is not None else 'Not read'}")
         print(f"  Header Version: {hex(int.from_bytes(self.boot_header.header_version, 'big')) if self.boot_header.header_version else 'Not read'}")
         print(f"  Source Offset: {self.boot_header.source_offset if self.boot_header.source_offset is not None else 'Not read'}")
         print(f"  FSBL Image Length: {self.boot_header.fsbl_image_length if self.boot_header.fsbl_image_length is not None else 'Not read'}")
