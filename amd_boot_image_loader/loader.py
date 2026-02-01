@@ -201,10 +201,12 @@ class BootImageLoader:
             raise RuntimeError("No image data loaded. Call open() first.")
         
         self.image_fd.seek(self.image_path_offset + offset)
-        self.boot_header.header_signature = struct.unpack('>I', self.image_fd.read(4))[0].to_bytes(4, 'little')
-
-        if len(self.boot_header.header_signature) < 4:
+        raw_data = self.image_fd.read(4)
+        
+        if len(raw_data) < 4:
             raise ValueError("Image data too small to contain magic bytes.")
+        
+        self.boot_header.header_signature = struct.unpack('>I', raw_data)[0].to_bytes(4, 'little')
         
         # Verify it matches "XLNX" (0x58, 0x4C, 0x4E, 0x58) in little-endian
         expected_magic = b'XLNX'
@@ -237,10 +239,12 @@ class BootImageLoader:
             raise RuntimeError("No image data loaded. Call open() first.")
         
         self.image_fd.seek(self.image_path_offset + offset)
-        self.boot_header.width_detection_word = struct.unpack('>I', self.image_fd.read(4))[0].to_bytes(4, 'little')
-
-        if len(self.boot_header.width_detection_word) < 4:
+        raw_data = self.image_fd.read(4)
+        
+        if len(raw_data) < 4:
             raise ValueError("Image data too small to contain width information.")
+        
+        self.boot_header.width_detection_word = struct.unpack('>I', raw_data)[0].to_bytes(4, 'little')
         
         # Unpack as little-endian 32-bit integer
         width_value = bytes.fromhex('aa995566')
