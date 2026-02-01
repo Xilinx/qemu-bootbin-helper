@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# Copyright (C) 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
 """Test program for Versal2VE2VMBootImageLoader."""
 
 import sys
@@ -68,6 +71,12 @@ Examples:
         loader.dump_boot_header(bh_filename)
         print(f"\nExtracted boot header: {bh_filename}")
         print(f"qemu load argument: -device loader,file={bh_filename},addr=0xf201e000,force-raw=on")
+
+        # Extract Hash Block 0 if present
+        hb0_filename = "HashBlock0.bin"
+        if loader.dump_hash_block_0(hb0_filename):
+            print(f"Extracted hash block 0: {hb0_filename}")
+            print(f"qemu load argument: -device loader,file={hb0_filename},addr=0xf201ecc0,force-raw=on")
 
         # Count total partitions across all images
         total_partitions = sum(len(partition_headers) for _, partition_headers in loader.image)

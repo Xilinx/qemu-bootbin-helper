@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
 """Versal Gen 2 (VE/VM) boot image loader module.
 
 This module provides support for Versal AI Edge Gen 2 (VE) and Versal Prime Gen 2 (VM)
@@ -1652,8 +1655,8 @@ class Versal2VE2VMBootImageLoader(BootImageLoader):
             # PDI ID at 0x20 (4 bytes, little-endian)
             self.image_header_table.pdi_id = struct.unpack('<I', self.image_fd.read(4))[0]
             
-            # Extended ID Code at 0x24 (4 bytes, little-endian)
-            self.image_header_table.extended_id_code = struct.unpack('<I', self.image_fd.read(4))[0]
+            # Reserved at 0x24 (4 bytes) - parent_id in bootgen
+            _ = self.image_fd.read(4)
             
             # Identification String at 0x28 (4 bytes, little-endian)
             self.image_header_table.identification_string = struct.unpack('<I', self.image_fd.read(4))[0]
@@ -1670,8 +1673,8 @@ class Versal2VE2VMBootImageLoader(BootImageLoader):
             # Encryption Status at 0x40 (4 bytes, little-endian)
             self.image_header_table.encryption_status = struct.unpack('<I', self.image_fd.read(4))[0]
             
-            # Reserved at 0x44 (4 bytes) - skip
-            _ = self.image_fd.read(4)
+            # Extended ID Code at 0x44 (4 bytes, little-endian)
+            self.image_header_table.extended_id_code = struct.unpack('<I', self.image_fd.read(4))[0]
             
             # Meta Header AC Offset at 0x48 (4 bytes, little-endian, word offset)
             self.image_header_table.hash_block_ac_offset = struct.unpack('<I', self.image_fd.read(4))[0]
@@ -2154,6 +2157,58 @@ class Versal2VE2VMBootImageLoader(BootImageLoader):
         # Write to file
         with open(filename, 'wb') as output_fd:
             output_fd.write(boot_header_data)
+        
+        return True
+
+    def dump_hash_block_0(self, filename: Optional[str] = None) -> bool:
+        """Dump Hash Block 0 to a binary file (HashBlock0.bin).
+        
+        Hash Block 0 is located immediately after the boot header at offset
+        0x1140. The size of Hash Block 0 is specified in the boot header's
+        hash_block_size_1 field at offset 0x284.
+        
+        Args:
+            filename: Optional filename to write the hash block to.
+                     If not provided, uses "HashBlock0.bin".
+        
+        Returns:
+            True if the dump was successful, False otherwise.
+        
+        Raises:
+            RuntimeError: If no image data has been parsed.
+            ValueError: If Hash Block 0 is not available in the PDI.
+        """
+        if self.boot_header is None:
+            raise RuntimeError("No boot header available. Call parse() first.")
+        
+        if not self.image_fd:
+            raise RuntimeError("No image data loaded. Call open() first.")
+        
+        # Check if Hash Block 0 is available
+        if (self.boot_header.hash_block_size_1 is None or 
+            self.boot_header.hash_block_size_1 == 0):
+            return False  # Hash Block 0 not present
+        
+        # Determine the output filename
+        if filename is None:
+            filename = "HashBlock0.bin"
+        
+        # Hash Block 0 is located right after the boot header
+        hash_block_offset = Versal2VE2VMBootHeader.BOOT_HEADER_SIZE  # 0x1140
+        hash_block_length = self.boot_header.hash_block_size_1
+        
+        # Seek to the Hash Block 0 location
+        self._safe_seek(self.image_path_offset + hash_block_offset, hash_block_length)
+        
+        # Read and write in chunks
+        chunk_size = 4096
+        bytes_remaining = hash_block_length
+        with open(filename, 'wb') as output_fd:
+            while bytes_remaining > 0:
+                read_size = min(chunk_size, bytes_remaining)
+                chunk = self.image_fd.read(read_size)
+                output_fd.write(chunk)
+                bytes_remaining -= read_size
         
         return True
 

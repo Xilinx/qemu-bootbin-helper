@@ -14,6 +14,7 @@ from .zynq import ZynqBootImageLoader
 from .zynqmp import ZynqmpBootImageLoader
 from .versal import VersalBootImageLoader
 from .versalnet import VersalNetBootImageLoader
+from .versal_2ve_2vm import Versal2VE2VMBootImageLoader
 
 __all__ = [
     "BootImageLoader",
@@ -21,4 +22,5 @@ __all__ = [
     "ZynqmpBootImageLoader",
     "VersalBootImageLoader",
     "VersalNetBootImageLoader",
+    "Versal2VE2VMBootImageLoader",
 ]
