@@ -118,6 +118,29 @@ class BootImageLoader:
             self.boot_header.header_signature = None
             self.boot_header.width_detection_word = None
 
+    def __enter__(self):
+        """Enter the context manager, opening the boot image.
+        
+        Returns:
+            self: The loader instance with the image opened.
+        """
+        self.open()
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        """Exit the context manager, closing the boot image.
+        
+        Args:
+            exc_type: Exception type if an exception was raised.
+            exc_val: Exception value if an exception was raised.
+            exc_tb: Exception traceback if an exception was raised.
+        
+        Returns:
+            False: Always propagate exceptions.
+        """
+        self.close()
+        return False
+
     def _safe_seek(self, offset: int, bytes_to_read: int = 0) -> bool:
         """Safely seek to an offset, checking bounds.
         

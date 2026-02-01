@@ -56,42 +56,37 @@ Examples:
         print(f"Using offset: {hex(offset)} ({offset} bytes)")
     
     try:
-        # Create loader instance
-        loader = ZynqmpBootImageLoader(file_path, offset)
-        
-        # Open and parse the image
-        loader.open()
-        loader.parse()
-        
-        # Call debug function
-        loader.debug()
+        # Create loader instance and use context manager
+        with ZynqmpBootImageLoader(file_path, offset) as loader:
+            # Parse the image
+            loader.parse()
+            
+            # Call debug function
+            loader.debug()
 
-        # Count total partitions across all images
-        total_partitions = sum(len(partition_headers) for _, partition_headers in loader.image)
-        print(f"\nExtracting {total_partitions} partition(s) from {len(loader.image)} image(s)...")
-        
-        for img_idx in range(len(loader.image)):
-            image_header, partition_headers = loader.image[img_idx]
-            for part_idx, partition_header in enumerate(partition_headers):
-                # Generate filename for this partition
-                if part_idx == 0:
-                    filename = image_header.image_name
-                else:
-                    # Insert partition index before file extension if present
-                    if '.' in image_header.image_name:
-                        name, ext = image_header.image_name.rsplit('.', 1)
-                        filename = f"{name}.{part_idx}.{ext}"
+            # Count total partitions across all images
+            total_partitions = sum(len(partition_headers) for _, partition_headers in loader.image)
+            print(f"\nExtracting {total_partitions} partition(s) from {len(loader.image)} image(s)...")
+            
+            for img_idx in range(len(loader.image)):
+                image_header, partition_headers = loader.image[img_idx]
+                for part_idx, partition_header in enumerate(partition_headers):
+                    # Generate filename for this partition
+                    if part_idx == 0:
+                        filename = image_header.image_name
                     else:
-                        filename = f"{image_header.image_name}.{part_idx}"
-                
-                print(f"  Extracting partition {img_idx}.{part_idx}: {filename}")
-                loader.extract(img_idx, part_idx)
-                # Combine 64-bit load address
-                load_addr = (partition_header.destination_load_address_hi << 32) | partition_header.destination_load_address_lo
-                print(f"qemu load argument: -device loader,file={filename},addr=0x{load_addr:016x},force-raw=on")
-        
-        # Close the file
-        loader.close()
+                        # Insert partition index before file extension if present
+                        if '.' in image_header.image_name:
+                            name, ext = image_header.image_name.rsplit('.', 1)
+                            filename = f"{name}.{part_idx}.{ext}"
+                        else:
+                            filename = f"{image_header.image_name}.{part_idx}"
+                    
+                    print(f"  Extracting partition {img_idx}.{part_idx}: {filename}")
+                    loader.extract(img_idx, part_idx)
+                    # Combine 64-bit load address
+                    load_addr = (partition_header.destination_load_address_hi << 32) | partition_header.destination_load_address_lo
+                    print(f"qemu load argument: -device loader,file={filename},addr=0x{load_addr:016x},force-raw=on")
         
         return 0
         
