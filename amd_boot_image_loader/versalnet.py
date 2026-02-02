@@ -1425,8 +1425,13 @@ class VersalNetBootImageLoader(BootImageLoader):
         self._safe_seek(self.image_path_offset + 0xF34, 76)
         self.boot_header.sha3_padding = self.image_fd.read(76)
         
-        # Note: Boot header checksum verification is complex for Versal
-        # and requires reading the full header. Skipping for now.
+        # Verify boot header checksum
+        if not self.boot_header.verify_checksum():
+            computed = self.boot_header.compute_checksum()
+            expected = self.boot_header.boot_header_checksum
+            raise ValueError(
+                f"Boot header checksum verification failed: computed=0x{computed:08X}, expected=0x{expected:08X}"
+            )
 
         # Load Image Header Table from meta_header_offset
         if self.boot_header.meta_header_offset is not None and self.boot_header.meta_header_offset != 0:
