@@ -183,7 +183,9 @@ class Versal2VE2VMBootHeader(BootHeader):
         self.total_pdi_signature_size_1: Optional[int] = None  # 0x290
         self.actual_pdi_signature_size_1: Optional[int] = None  # 0x294
         # ROM Reserved 0x298-0x2CF (56 bytes)
+        self.rom_reserved: Optional[bytes] = None  # 0x298-0x2CF (56 bytes)
         # PLM Reserved 0x2D0-0x333 (100 bytes)
+        self.plm_reserved: Optional[bytes] = None  # 0x2D0-0x333 (100 bytes)
         self.register_init: Optional[bytes] = None  # 0x334-0xB33 (2048 bytes)
         self.puf_helper_data: Optional[bytes] = None  # 0xB34-0x113B (1544 bytes)
         self.boot_header_checksum: Optional[int] = None  # 0x113C
@@ -277,10 +279,24 @@ class Versal2VE2VMBootHeader(BootHeader):
         words.append(self.actual_pdi_signature_size_1 or 0)
         
         # Add ROM Reserved area (56 bytes = 14 words, 0x298 - 0x2CF)
-        words.extend([0] * 14)
+        if self.rom_reserved:
+            for i in range(0, 56, 4):
+                if i + 4 <= len(self.rom_reserved):
+                    words.append(int.from_bytes(self.rom_reserved[i:i+4], 'little'))
+                else:
+                    words.append(0)
+        else:
+            words.extend([0] * 14)
         
         # Add PLM Reserved area (100 bytes = 25 words, 0x2D0 - 0x333)
-        words.extend([0] * 25)
+        if self.plm_reserved:
+            for i in range(0, 100, 4):
+                if i + 4 <= len(self.plm_reserved):
+                    words.append(int.from_bytes(self.plm_reserved[i:i+4], 'little'))
+                else:
+                    words.append(0)
+        else:
+            words.extend([0] * 25)
         
         # Add register init (2048 bytes = 512 words, 0x334 - 0xB33)
         if self.register_init:
@@ -303,10 +319,10 @@ class Versal2VE2VMBootHeader(BootHeader):
             words.extend([0] * 386)
         
         # Sum all words and mask to 32 bits
-        checksum = sum(words) & 0xFFFFFFFF
+        checksum_sum = sum(words) & 0xFFFFFFFF
         
         # Invert (one's complement)
-        checksum = (~checksum) & 0xFFFFFFFF
+        checksum = (~checksum_sum) & 0xFFFFFFFF
         
         return checksum
 
@@ -1586,9 +1602,13 @@ class Versal2VE2VMBootImageLoader(BootImageLoader):
         self._safe_seek(self.image_path_offset + 0x294, 4)
         self.boot_header.actual_pdi_signature_size_1 = struct.unpack('<I', self.image_fd.read(4))[0]
         
-        # ROM Reserved at 0x298-0x2CF (56 bytes) - skip
+        # ROM Reserved at 0x298-0x2CF (56 bytes)
+        self._safe_seek(self.image_path_offset + 0x298, 56)
+        self.boot_header.rom_reserved = self.image_fd.read(56)
         
-        # PLM Reserved at 0x2D0-0x333 (100 bytes) - skip
+        # PLM Reserved at 0x2D0-0x333 (100 bytes)
+        self._safe_seek(self.image_path_offset + 0x2D0, 100)
+        self.boot_header.plm_reserved = self.image_fd.read(100)
         
         # Register Init at 0x334-0xB33 (2048 bytes)
         self._safe_seek(self.image_path_offset + 0x334, 2048)
@@ -1609,8 +1629,13 @@ class Versal2VE2VMBootImageLoader(BootImageLoader):
         self.boot_header.black_key = self.boot_header.grey_black_key
         self.boot_header.black_iv = self.boot_header.grey_black_iv
         
-        # Note: Boot header checksum verification is complex for Versal
-        # and requires reading the full header. Skipping for now.
+        # Verify boot header checksum
+        if not self.boot_header.verify_checksum():
+            computed = self.boot_header.compute_checksum()
+            expected = self.boot_header.boot_header_checksum
+            raise ValueError(
+                f"Boot header checksum verification failed: computed=0x{computed:08X}, expected=0x{expected:08X}"
+            )
 
         # Load Image Header Table from meta_header_offset
         # For Gen 2, meta_header_offset is derived from PLM source offset + total PLM length + total PMC CDO length
