@@ -757,9 +757,6 @@ class ZynqmpBootImageLoader(BootImageLoader):
     def parse(self):
         """Parse the Zynqmp boot image.
         
-        Returns:
-            Nothing
-        
         Raises:
             RuntimeError: If no image data is loaded.
         """
@@ -770,16 +767,16 @@ class ZynqmpBootImageLoader(BootImageLoader):
 
         # Header Signature at 0x24 (already read by verify_magic)
         if not self.verify_magic():
-            raise ValueError("Invalid boot image: magic bytes do not match %s" % self.boot_header.header_signature.hex())
+            raise ValueError(f"Invalid boot image: magic bytes do not match {self.boot_header.header_signature.hex()}")
         
         if not self.detect_width():
-            raise ValueError("Width detection indicates an unsupported configuration. %s" % self.boot_header.width_detection_word.hex()) 
+            raise ValueError(f"Width detection indicates an unsupported configuration: {self.boot_header.width_detection_word.hex()}") 
         
         # Key Source at 0x28 (4 bytes)
         self._safe_seek(self.image_path_offset + 0x28, 4)
         self.boot_header.key_source = struct.unpack('<I', self.image_fd.read(4))[0]
         if self.boot_header.key_source != 0x00000000:
-            raise ValueError("Unsupported encryption value: 0x%08X" % self.boot_header.key_source)
+            raise ValueError("Encryption is not supported")
         
         # Read ARM Vector Table at 0x00-0x1F (32 bytes)
         self._safe_seek(self.image_path_offset + 0x00, 32)

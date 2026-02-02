@@ -99,7 +99,7 @@ class BootImageLoader(ABC):
         self.image_path_offset = image_path_offset
 
         if not self.verify_magic():
-            raise ValueError("Invalid boot image: magic bytes do not match %s" % self.boot_header.header_signature.hex())
+            raise ValueError(f"Invalid boot image: magic bytes do not match {self.boot_header.header_signature.hex()}")
         
     @abstractmethod
     def parse(self) -> None:
@@ -150,6 +150,8 @@ class BootImageLoader(ABC):
         Raises:
             IOError: If seek would go past end of file.
         """
+        if not self.image_fd:
+            raise RuntimeError("No image data loaded. Call open() first.")
         # Get file size
         current_pos = self.image_fd.tell()
         self.image_fd.seek(0, 2)  # Seek to end

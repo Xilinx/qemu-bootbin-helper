@@ -1225,9 +1225,6 @@ class VersalBootImageLoader(BootImageLoader):
     def parse(self):
         """Parse the Versal boot image (PDI).
         
-        Returns:
-            Nothing
-        
         Raises:
             RuntimeError: If no image data is loaded.
         """
@@ -1238,10 +1235,10 @@ class VersalBootImageLoader(BootImageLoader):
 
         # Image Identification at 0x14 (already read by verify_magic)
         if not self.verify_magic():
-            raise ValueError("Invalid boot image: magic bytes do not match %s" % self.boot_header.header_signature.hex())
+            raise ValueError(f"Invalid boot image: magic bytes do not match {self.boot_header.header_signature.hex()}")
         
         if not self.detect_width():
-            raise ValueError("Width detection indicates an unsupported configuration. %s" % self.boot_header.width_detection_word.hex()) 
+            raise ValueError(f"Width detection indicates an unsupported configuration: {self.boot_header.width_detection_word.hex()}") 
         
         # Read SelectMAP bus width at 0x00-0x0F (16 bytes)
         self._safe_seek(self.image_path_offset + 0x00, 16)
@@ -1259,7 +1256,7 @@ class VersalBootImageLoader(BootImageLoader):
         self._safe_seek(self.image_path_offset + 0x18, 4)
         self.boot_header.encryption_key_source = struct.unpack('<I', self.image_fd.read(4))[0]
         if self.boot_header.encryption_key_source != VersalBootHeader.KEY_SOURCE_UNENCRYPTED:
-            raise ValueError("Unsupported encryption value: 0x%08X" % self.boot_header.encryption_key_source)
+            raise ValueError("Encryption is not supported")
         
         # PLM Source Offset at 0x1C (4 bytes, little-endian)
         self._safe_seek(self.image_path_offset + 0x1C, 4)
