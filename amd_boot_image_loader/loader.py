@@ -73,7 +73,7 @@ class BootImageLoader(ABC):
         self.image_path: Optional[Path] = image_path
         self.image_path_offset: int = image_path_offset
 
-    def open(self, image_path: Optional[Path] = None, image_path_offset: int = 0) -> None:
+    def open(self, image_path: Optional[Path] = None, image_path_offset: Optional[int] = None) -> None:
         """Open a boot image from file for processing.
         
         Args:
@@ -96,7 +96,8 @@ class BootImageLoader(ABC):
         
         self.image_fd = open(path, 'rb')
         self.image_path = path
-        self.image_path_offset = image_path_offset
+        if image_path_offset is not None:
+            self.image_path_offset = image_path_offset
 
         if not self.verify_magic():
             raise ValueError(f"Invalid boot image: magic bytes do not match {self.boot_header.header_signature.hex()}")
