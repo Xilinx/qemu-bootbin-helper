@@ -1,0 +1,837 @@
+#!/usr/bin/env python3
+
+# Copyright (C) 2017-2022, Xilinx, Inc.  All rights reserved.
+# Copyright (C) 2022-2026, Advanced Micro Devices, Inc.  All rights reserved.
+#
+#
+# SPDX-License-Identifier: MIT
+
+# AMD FPGA Wrapper used to emulate on-chip-loader behavior, configure qemu,
+# and launch qemu for system emulation
+
+import sys
+from amd_boot_image_loader.zynq import ZynqBootImageLoader
+
+VERSION = "2026.1"
+SUPPORTED_ARCHS = ['zynq', 'zynq7000']
+MULTIBOOT_VALUE = None  # Global multiboot value, updated during verification
+
+
+def print_version():
+    """Print version information."""
+    print(f"qemu-system-amd-fpga-multiarch version {VERSION}")
+    sys.exit(0)
+
+
+def print_usage():
+    """Print usage information."""
+    usage_text = f"""
+qemu-system-amd-fpga-multiarch version {VERSION}
+
+Usage: qemu-system-amd-fpga-multiarch [OPTIONS]
+
+Required Options:
+  -boot arch <arch>       Specify boot architecture (mandatory)
+                          Supported: zynq, zynq7000
+  -boot mode <num>        Specify boot mode number (mandatory)
+
+Optional Arguments:
+  -boot multiboot <value> Specify multiboot value (int or hex)
+  -kernel <path>          Specify kernel image path
+  -dtb <path>             Specify APU device tree path
+  -machine-path <path>    Specify machine working directory
+  --version               Display version information
+  -h, -help, --help       Display this help message
+
+All other options are passed through to the underlying QEMU system.
+
+Examples:
+  qemu-system-amd-fpga-multiarch -boot mode 0 -kernel image.elf
+  qemu-system-amd-fpga-multiarch -boot arch aarch64 -kernel zImage -dtb system.dtb
+"""
+    print(usage_text)
+    sys.exit(0)
+
+
+def parse_arguments(args):
+    """
+    Parse command line arguments, handling known arguments and preserving unknown ones.
+    
+    Known arguments:
+    - "-boot mode <num>": Boot mode number
+    - "-kernel <path>": Kernel image path
+    - "-boot arch <arch>": Boot architecture
+    - "-dtb <path>": APU device tree path
+    - "--version": Display version
+    - "-h", "-help", "--help": Display help
+    
+    Returns:
+        tuple: (known_args dict, unknown_args list)
+    """
+    known_args = {
+        'boot_mode': None,
+        'kernel': None,
+        'boot_arch': None,
+        'boot_multiboot': None,
+        'dtb': None,
+        'machine_path': None
+    }
+    unknown_args = []
+    
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        
+        # Handle help flags
+        if arg in ['-h', '-help', '--help']:
+            print_usage()
+        
+        # Handle version flag
+        if arg == '--version':
+            print_version()
+        
+        if arg == '-boot':
+            # Handle -boot mode <num>, -boot arch <arch>, or -boot multiboot <value>
+            if i + 2 < len(args):
+                if args[i + 1] == 'mode':
+                    known_args['boot_mode'] = args[i + 2]
+                    i += 3
+                    continue
+                elif args[i + 1] == 'arch':
+                    known_args['boot_arch'] = args[i + 2]
+                    i += 3
+                    continue
+                elif args[i + 1] == 'multiboot':
+                    known_args['boot_multiboot'] = args[i + 2]
+                    i += 3
+                    continue
+            # If not a known -boot variant, treat as unknown
+            unknown_args.append(arg)
+            i += 1
+        elif arg == '-kernel':
+            # Handle -kernel <path>
+            if i + 1 < len(args):
+                known_args['kernel'] = args[i + 1]
+                i += 2
+                continue
+            else:
+                # No value provided, treat as unknown
+                unknown_args.append(arg)
+                i += 1
+        elif arg == '-dtb':
+            # Handle -dtb <path>
+            if i + 1 < len(args):
+                known_args['dtb'] = args[i + 1]
+                i += 2
+                continue
+            else:
+                # No value provided, treat as unknown
+                unknown_args.append(arg)
+                i += 1
+        elif arg == '-machine-path':
+            # Handle -machine-path <path>
+            if i + 1 < len(args):
+                known_args['machine_path'] = args[i + 1]
+                i += 2
+                continue
+            else:
+                # No value provided, treat as unknown
+                unknown_args.append(arg)
+                i += 1
+        else:
+            # Unknown argument, preserve it
+            unknown_args.append(arg)
+            i += 1
+    
+    return known_args, unknown_args
+
+
+def parse_drive_arguments(args):
+    """
+    Parse -drive and -device arguments from QEMU command line arguments.
+    
+    Extracts all -drive options and correlates them with -device specifications
+    to determine the actual device type. Uses the 'id' field to match drives
+    with their corresponding devices.
+    
+    Args:
+        args: List of command line arguments
+        
+    Returns:
+        dict: Dictionary with interface types as keys, each containing a list of drive configs
+              Example: {
+                  'sd': [{'file': 'sd.img', 'format': 'raw', 'id': 'sdcard', 'device_type': 'sd-card'}],
+                  'virtio': [{'file': 'disk.img', 'id': 'mydrive', 'device_type': 'virtio-blk-device'}],
+                  'mtd': [{'file': 'flash.bin', 'format': 'raw'}]
+              }
+    """
+    drives = {
+        'mtd': [],
+        'sd': [],
+        'scsi': [],
+        'ide': [],
+        'virtio': [],
+        'floppy': [],
+        'pflash': [],
+        'none': [],
+        'other': []
+    }
+    
+    # First pass: collect all drives by their id
+    drives_by_id = {}
+    
+    i = 0
+    while i < len(args):
+        if args[i] == '-drive':
+            if i + 1 < len(args):
+                drive_spec = args[i + 1]
+                drive_config = {}
+                
+                # Parse key=value pairs in the drive specification
+                # Handle comma-separated options
+                for option in drive_spec.split(','):
+                    if '=' in option:
+                        key, value = option.split('=', 1)
+                        drive_config[key.strip()] = value.strip()
+                
+                # Store drive by id if present
+                if 'id' in drive_config:
+                    drives_by_id[drive_config['id']] = drive_config
+                
+                # Categorize by interface type (if= parameter)
+                interface = drive_config.get('if', 'none')
+                
+                if interface in drives:
+                    drives[interface].append(drive_config)
+                else:
+                    # Unknown interface type, add to 'other'
+                    drives['other'].append(drive_config)
+                
+                i += 2
+            else:
+                i += 1
+        else:
+            i += 1
+    
+    # Second pass: find -device arguments and correlate with drives
+    i = 0
+    while i < len(args):
+        if args[i] == '-device':
+            if i + 1 < len(args):
+                device_spec = args[i + 1]
+                device_config = {}
+                device_type = None
+                
+                # Parse device specification
+                # First part is the device type
+                parts = device_spec.split(',')
+                if parts:
+                    device_type = parts[0].strip()
+                    
+                    # Parse remaining key=value pairs
+                    for option in parts[1:]:
+                        if '=' in option:
+                            key, value = option.split('=', 1)
+                            device_config[key.strip()] = value.strip()
+                
+                # If this device references a drive by id, update the drive info
+                if 'drive' in device_config:
+                    drive_id = device_config['drive']
+                    if drive_id in drives_by_id:
+                        drive = drives_by_id[drive_id]
+                        drive['device_type'] = device_type
+                        
+                        # Re-categorize based on device type
+                        # Remove from original category
+                        original_if = drive.get('if', 'none')
+                        if original_if in drives and drive in drives[original_if]:
+                            drives[original_if].remove(drive)
+                        
+                        # Determine new category from device type
+                        new_category = categorize_device_type(device_type)
+                        if new_category in drives:
+                            drives[new_category].append(drive)
+                        else:
+                            drives['other'].append(drive)
+                
+                i += 2
+            else:
+                i += 1
+        else:
+            i += 1
+    
+    # Return only drive types that have entries
+    return {k: v for k, v in drives.items() if v}
+
+
+def categorize_device_type(device_type):
+    """
+    Categorize a QEMU device type into a storage interface category.
+    
+    Args:
+        device_type: QEMU device type string (e.g., 'virtio-blk-device', 'sd-card')
+        
+    Returns:
+        str: Category name (mtd, sd, scsi, ide, virtio, etc.)
+    """
+    device_type_lower = device_type.lower()
+    
+    if 'sd-card' in device_type_lower or 'sdhci' in device_type_lower:
+        return 'sd'
+    elif 'virtio' in device_type_lower:
+        return 'virtio'
+    elif 'scsi' in device_type_lower:
+        return 'scsi'
+    elif 'ide' in device_type_lower:
+        return 'ide'
+    elif 'mtd' in device_type_lower or 'pflash' in device_type_lower or 'cfi' in device_type_lower:
+        return 'mtd'
+    elif 'floppy' in device_type_lower:
+        return 'floppy'
+    elif 'nvme' in device_type_lower:
+        return 'nvme'
+    else:
+        return 'other'
+
+
+def get_mtd_contents(mtd_file, kernel_file, boot_arch, machine_path, multiboot=0, loader=None):
+    """Extract boot.bin from MTD file and optionally verify it matches the kernel file.
+    
+    Searches for a valid boot.bin at multiboot offsets (32KB each) in the MTD file.
+    Updates global MULTIBOOT_VALUE if a valid boot image is found.
+    Extracts boot.bin from MTD file to machine_path.
+    
+    Args:
+        mtd_file: Path to the MTD device file
+        kernel_file: Path to the kernel file specified with -kernel (optional, if None skips verification)
+        boot_arch: Boot architecture (for magic verification)
+        machine_path: Path to machine working directory for extraction
+        multiboot: Starting multiboot offset (default 0, or user-specified value)
+        loader: boot image loader class for the arch, used to verify magic
+        
+    Returns:
+        bool: True if successful, False otherwise
+    """
+    global MULTIBOOT_VALUE
+    
+    if not loader:
+        print(f"Error: Loader class not provided for architecture '{boot_arch}'", file=sys.stderr)
+        return False
+
+    if not mtd_file or not machine_path:
+        return False
+    
+    import os
+    from pathlib import Path
+    
+    #try:
+    if True:
+        # Check if files exist
+        if not os.path.exists(mtd_file):
+            print(f"Error: MTD file '{mtd_file}' not found", file=sys.stderr)
+            return False
+        
+        if kernel_file and not os.path.exists(kernel_file):
+            print(f"Error: Kernel file '{kernel_file}' not found", file=sys.stderr)
+            return False
+        
+        if not loader:
+            print(f"Error: Loader class not provided for architecture '{boot_arch}'", file=sys.stderr)
+            return False
+        
+        # Search for valid boot.bin starting at multiboot offset
+        current_multiboot = multiboot if isinstance(multiboot, int) else 0
+        multiboot_offset_size = 32 * 1024  # 32KB per multiboot offset
+        
+        # Calculate maximum number of offsets based on file size
+        mtd_file_size = os.path.getsize(mtd_file)
+        max_multiboot = mtd_file_size // multiboot_offset_size
+        
+        # Try to find a valid boot image at different multiboot offsets
+        bootbin = None
+        starting_multiboot = current_multiboot
+        while current_multiboot < max_multiboot:
+            offset = current_multiboot * multiboot_offset_size
+            try:
+                bootbin = loader(mtd_file, offset)
+                bootbin.open()
+                # Successfully opened and verified magic
+                break
+            except (ValueError, Exception) as e:
+                # Invalid magic or other error, try next offset
+                if bootbin:
+                    bootbin.close()
+                current_multiboot += 1
+        else:
+            print(f"Error: No valid boot image found in MTD file (searched {starting_multiboot} to {max_multiboot-1})", file=sys.stderr)
+            return False
+        
+        # Valid boot image found at current offset
+        if current_multiboot != multiboot:
+            print(f"Note: Valid boot image found at multiboot {current_multiboot} (searched from {multiboot})")
+            
+        # Update global multiboot value
+        if MULTIBOOT_VALUE != current_multiboot:
+            MULTIBOOT_VALUE = current_multiboot
+            print(f"Updated global multiboot value to: {MULTIBOOT_VALUE}")
+        
+        # Determine the size of the boot image to extract
+        if kernel_file:
+            # If kernel provided, use its size for comparison and extraction
+            boot_image_size = os.path.getsize(kernel_file)
+            
+            # Compare kernel file against MTD file contents at this offset
+            # Only compare the size of the kernel file; ignore any additional data in MTD
+            with open(mtd_file, 'rb') as f1, open(kernel_file, 'rb') as f2:
+                f1.seek(offset)
+                bytes_compared = 0
+                while (kernel_contents := f2.read(4096)):
+                    boot_contents = f1.read(len(kernel_contents))
+                    
+                    if len(boot_contents) < len(kernel_contents):
+                        print(f"Error: MTD file too short at offset {offset} (need {boot_image_size} bytes, found {bytes_compared + len(boot_contents)})", file=sys.stderr)
+                        return False
+                
+                    if boot_contents != kernel_contents:
+                        print(f"Error: boot.bin does not match kernel file at offset {offset + bytes_compared}", file=sys.stderr)
+                        return False
+                    
+                    bytes_compared += len(kernel_contents)
+        else:
+            # No kernel provided - use loader to parse and determine size
+            try:
+                bootbin.parse()
+                
+                # Calculate total size from partition headers
+                # Find the maximum offset + size from all partitions
+                max_end_offset = 0
+                
+                for image_header in bootbin.image_headers:
+                    for partition_header in image_header.partition_headers:
+                        # Get partition data offset and length
+                        data_offset = partition_header.get_data_offset_bytes()
+                        partition_length = partition_header.get_total_partition_length_bytes()
+                        end_offset = data_offset + partition_length
+                        
+                        if end_offset > max_end_offset:
+                            max_end_offset = end_offset
+                
+                # Use the maximum end offset as the boot image size
+                if max_end_offset == 0:
+                    print(f"Error: Could not determine boot image size from partition headers", file=sys.stderr)
+                    return False
+                
+                boot_image_size = max_end_offset
+                
+            except Exception as e:
+                print(f"Error: Could not parse boot image to determine size: {e}", file=sys.stderr)
+                return False
+        
+        # Close the loader
+        bootbin.close()
+        
+        # Extract boot.bin from MTD file at the found offset
+        boot_bin_dest = os.path.join(machine_path, 'boot.bin')
+        try:
+            with open(mtd_file, 'rb') as f_src, open(boot_bin_dest, 'wb') as f_dst:
+                f_src.seek(offset)
+                bytes_remaining = boot_image_size
+                chunk_size = 4096
+                while bytes_remaining > 0:
+                    chunk = f_src.read(min(chunk_size, bytes_remaining))
+                    if not chunk:
+                        break
+                    f_dst.write(chunk)
+                    bytes_remaining -= len(chunk)
+            print(f"Extracted boot.bin from MTD offset {offset} to {boot_bin_dest} ({boot_image_size} bytes)")
+        except Exception as e:
+            print(f"Error extracting boot.bin from MTD file: {e}", file=sys.stderr)
+            return False
+    
+    #except Exception as e:
+    #    # Not a valid boot image in this file
+    #    print(f"Error: No valid boot.bin found in MTD file {e}", file=sys.stderr)
+    #    return False
+    
+    if kernel_file:
+        print(f"Verified: boot.bin matches kernel file")
+    else:
+        print(f"Extracted boot.bin without verification")
+    return True
+
+
+def get_sd_contents(sd_file, kernel_file, machine_path, multiboot='none'):
+    """Extract boot.bin from SD partition 1 and optionally verify it matches the kernel file.
+    
+    Args:
+        sd_file: Path to the SD card image file
+        kernel_file: Path to the kernel file specified with -kernel (optional, if None skips verification)
+        machine_path: Path to machine working directory for extraction
+        multiboot: Multiboot value ('none' for strict boot.bin only, or numeric value)
+        
+    Returns:
+        bool: True if successful, False otherwise
+    """
+    if not sd_file or not machine_path:
+        return False
+    
+    import os
+    
+    try:
+        # Check if files exist
+        if not os.path.exists(sd_file):
+            print(f"Error: SD file '{sd_file}' not found", file=sys.stderr)
+            return False
+        
+        if kernel_file and not os.path.exists(kernel_file):
+            print(f"Error: Kernel file '{kernel_file}' not found", file=sys.stderr)
+            return False
+        
+        # Extract boot.bin from SD image
+        boot_bin_dest = os.path.join(machine_path, 'boot.bin')
+        result = extract_boot_bin_from_disk(sd_file, boot_bin_dest, multiboot=multiboot)
+        
+        if result is None:
+            print(f"Error: Filesystem is missing boot.bin", file=sys.stderr)
+            return False
+        
+        # Compare extracted boot.bin with kernel file if provided
+        if kernel_file:
+            with open(boot_bin_dest, 'rb') as f1, open(kernel_file, 'rb') as f2:
+                boot_contents = f1.read()
+                kernel_contents = f2.read()
+                
+                if boot_contents == kernel_contents:
+                    print(f"Verified: boot.bin matches kernel file")
+                    return True
+                else:
+                    print(f"Error: boot.bin does not match kernel file", file=sys.stderr)
+                    return False
+        else:
+            print(f"Extracted boot.bin without verification")
+            return True
+    
+    except Exception as e:
+        print(f"Error verifying SD boot.bin: {e}", file=sys.stderr)
+        return False
+
+
+def extract_boot_bin_from_disk(disk_image, destination, multiboot=0):
+    """Extract boot.bin from disk image using wic tool.
+    
+    Args:
+        disk_image: Path to the disk image file
+        destination: Destination path where the file should be copied
+        multiboot: Multiboot value (0 for boot.bin, 1-8191 for boot<num>.bin, 'none' for strict mode)
+        
+    Returns:
+        int: Multiboot number of the file found (0 for boot.bin), or None if not found
+    """
+    import os
+    import subprocess
+    import re
+    
+    # Check if disk image exists
+    if not os.path.exists(disk_image):
+        print(f"Error: Disk image '{disk_image}' not found", file=sys.stderr)
+        return None
+    
+    # Generate filename based on multiboot value
+    def get_boot_filename(mb_value):
+        """Generate boot filename from multiboot value."""
+        if mb_value == 0:
+            return "boot.bin"
+        elif 1 <= mb_value <= 8191:
+            return f"boot{mb_value:04d}.bin"
+        else:
+            return None
+    
+    # Get directory listing from partition 1
+    try:
+        result = subprocess.run(
+            ['wic', 'ls', f'{disk_image}:1'],
+            capture_output=True,
+            text=True,
+            check=True
+        )
+        file_listing = result.stdout
+    except subprocess.CalledProcessError as e:
+        print(f"Error listing disk image contents: {e}", file=sys.stderr)
+        if e.stderr:
+            print(e.stderr, file=sys.stderr)
+        return None
+    except FileNotFoundError:
+        print(f"Error: 'wic' tool not found in PATH", file=sys.stderr)
+        return None
+    
+    # Parse available boot*.bin files from listing
+    # The listing is in DOS/FAT format like:
+    # BOOT     BIN      1234 2011-04-05  23:00
+    # or
+    # BOOT0002 BIN      5678 2011-04-05  23:00
+    available_files = {}
+    
+    for line in file_listing.split('\n'):
+        # Skip header and empty lines
+        line = line.strip()
+        if not line or 'Volume' in line or 'Directory' in line or 'bytes' in line:
+            continue
+        
+        # Match DOS 8.3 format: "BOOT     BIN" or "BOOT0002 BIN"
+        # Also handle case where it might show as a single word
+        match = re.match(r'^(BOOT(\d{4})?)(\s+BIN|\s*\.BIN)', line, re.IGNORECASE)
+        if match:
+            if match.group(2):  # BOOT####
+                mb_num = int(match.group(2))
+                available_files[mb_num] = f"boot{match.group(2)}.bin"
+            else:  # BOOT (which is boot.bin)
+                available_files[0] = "boot.bin"
+    
+    # Handle strict mode (multiboot='none')
+    if multiboot == 'none':
+        if 0 not in available_files:
+            print(f"Error: boot.bin not found in {disk_image}:1 (strict mode)", file=sys.stderr)
+            return None
+        target_file = available_files[0]
+        target_mb = 0
+    else:
+        # Convert multiboot to int if string
+        if isinstance(multiboot, str):
+            try:
+                multiboot = int(multiboot)
+            except ValueError:
+                print(f"Error: Invalid multiboot value '{multiboot}'", file=sys.stderr)
+                return None
+        
+        # Validate multiboot range
+        if multiboot < 0 or multiboot > 8191:
+            print(f"Error: Multiboot value {multiboot} out of range (0-8191)", file=sys.stderr)
+            return None
+        
+        # Find requested file or next available
+        target_mb = None
+        target_file = None
+        
+        # Check if requested file exists
+        if multiboot in available_files:
+            target_mb = multiboot
+            target_file = available_files[multiboot]
+        else:
+            # Search for next available larger number
+            for mb_num in sorted(available_files.keys()):
+                if mb_num >= multiboot:
+                    target_mb = mb_num
+                    target_file = available_files[mb_num]
+                    break
+        
+        if target_file is None:
+            requested_name = get_boot_filename(multiboot)
+            print(f"Error: {requested_name} not found in {disk_image}:1", file=sys.stderr)
+            if available_files:
+                print(f"Available boot files: {', '.join(available_files.values())}", file=sys.stderr)
+            else:
+                print(f"No boot*.bin files found in disk image", file=sys.stderr)
+            return None
+        
+        if target_mb != multiboot:
+            print(f"Note: Requested multiboot {multiboot} not found, using {target_mb} ({target_file})")
+    
+    # Copy the file using wic
+    try:
+        subprocess.run(
+            ['wic', 'cp', f'{disk_image}:1/{target_file}', destination],
+            check=True,
+            capture_output=True,
+            text=True
+        )
+        print(f"Extracted {target_file} from {disk_image}:1 to {destination}")
+        return target_mb
+    except subprocess.CalledProcessError as e:
+        print(f"Error copying {target_file} from disk image: {e}", file=sys.stderr)
+        if e.stderr:
+            print(e.stderr, file=sys.stderr)
+        return None
+
+
+def configure_zynq7000(known_args, unknown_args, drives, machine_path):
+    """Configure QEMU for Zynq7000 SoC.
+    
+    Args:
+        known_args: Dictionary of known arguments
+        unknown_args: List of unknown arguments to pass through
+        drives: Dictionary of parsed drive configurations by interface type
+        machine_path: Path to machine working directory
+    """
+    print("Configuring for Zynq7000 SoC...")
+    
+    # Validate boot mode
+    boot_mode_str = known_args.get('boot_mode')
+    
+    # Define boot modes with name and support status
+    BOOT_MODES = {
+        # 0000 - JTAG - unsupported
+        '0': {'name': 'JTAG', 'supported': False},
+        # 0010 - NOR - unsupported
+        '2': {'name': 'NOR', 'supported': False},
+        # 0100 - NAND - unsupported
+        '4': {'name': 'NAND', 'supported': False},
+        # 1000 - QSPI - supported
+        '8': {'name': 'QSPI', 'supported': True},
+        # 1100 - SD - supported
+        '12': {'name': 'SD', 'supported': True},
+    }
+    
+    if boot_mode_str:
+        if boot_mode_str in BOOT_MODES:
+            mode_info = BOOT_MODES[boot_mode_str]
+            if not mode_info['supported']:
+                print(f"Error: Boot mode {boot_mode_str} ({mode_info['name']}) is not supported for Zynq7000", file=sys.stderr)
+                sys.exit(1)
+            else:
+                print(f"Boot mode: {mode_info['name']} ({boot_mode_str})")
+                boot_mode_name = mode_info['name']
+        else:
+            print(f"Error: Unknown boot mode '{boot_mode_str}' for Zynq7000", file=sys.stderr)
+            sys.exit(1)
+    else:
+        boot_mode_name = None
+    
+    # Select boot file based on boot mode
+    boot_file = None
+    
+    if boot_mode_name == 'QSPI':
+        # QSPI boot uses MTD device
+        if 'mtd' in drives and len(drives['mtd']) > 0:
+            boot_file = drives['mtd'][0].get('file')
+            print(f"Using MTD device for QSPI boot: {boot_file}")
+        else:
+            print("Error: QSPI boot mode selected but no MTD device found", file=sys.stderr)
+            sys.exit(1)
+    
+    elif boot_mode_name == 'SD':
+        # SD boot uses SD device, index 0 if multiple
+        if 'sd' in drives and len(drives['sd']) > 0:
+            boot_file = drives['sd'][0].get('file')
+            print(f"Using SD device for SD boot: {boot_file}")
+            if len(drives['sd']) > 1:
+                print(f"Note: Multiple SD devices found, using device at index 0")
+        else:
+            print("Error: SD boot mode selected but no SD device found", file=sys.stderr)
+            sys.exit(1)
+    
+    # Verify boot file contents if kernel is specified
+    kernel_file = known_args.get('kernel')
+    if not boot_file:
+        boot_file = kernel_file
+
+    if not boot_file:
+        print(f"Error: unable to find a valid boot file")
+        sys.exit(-1)
+    else:
+        # Get user-specified multiboot value (default to 0)
+        user_multiboot = known_args.get('boot_multiboot')
+        multiboot_val = 0
+        if user_multiboot is not None:
+            try:
+                multiboot_val = int(user_multiboot, 0)  # Support hex and decimal
+            except ValueError:
+                print(f"Warning: Invalid multiboot value '{user_multiboot}', using 0", file=sys.stderr)
+                multiboot_val = 0
+        
+        if boot_mode_name == 'QSPI':
+            # Pass boot architecture for magic verification
+            get_mtd_contents(boot_file, kernel_file, known_args['boot_arch'], machine_path, multiboot=multiboot_val, loader=ZynqBootImageLoader)
+        elif boot_mode_name == 'SD':
+            # For Zynq7000, only boot.bin is supported (multiboot='none')
+            if not get_sd_contents(boot_file, kernel_file, machine_path, multiboot='none'):
+                sys.exit(1)
+
+    # TODO: Implement Zynq7000-specific configuration
+    # - Load boot image if specified
+    # - Configure memory regions
+    # - Set up device tree
+    # - Build QEMU command line
+    # - Use boot_file for boot configuration
+    
+    pass
+
+
+def main():
+    """Main entry point for the AMD FPGA multiarch wrapper."""
+    import os
+    import tempfile
+    import shutil
+    import atexit
+    
+    # Skip the script name (first argument)
+    args = sys.argv[1:]
+    
+    # Parse arguments
+    known_args, unknown_args = parse_arguments(args)
+    
+    # Debug output - can be removed in production
+    print(f"Known arguments: {known_args}")
+    print(f"Unknown arguments: {unknown_args}")
+    
+    # Handle machine-path
+    machine_path = known_args.get('machine_path')
+    temp_created = False
+    
+    if machine_path:
+        # Expand and normalize the provided path
+        machine_path = os.path.realpath(machine_path)
+        # Create directory if it doesn't exist
+        os.makedirs(machine_path, exist_ok=True)
+    else:
+        # Create temporary directory
+        machine_path = tempfile.mkdtemp(prefix='qemu-amd-fpga-')
+        temp_created = True
+        print(f"Created temporary machine directory: {machine_path}")
+    
+    # Register cleanup function for temporary directory
+    def cleanup_temp_dir():
+        if temp_created and os.path.exists(machine_path):
+            try:
+                #shutil.rmtree(machine_path)
+                print(f"Cleaned up temporary directory: {machine_path}")
+            except Exception as e:
+                print(f"Warning: Failed to clean up temporary directory: {e}", file=sys.stderr)
+    
+    if temp_created:
+        atexit.register(cleanup_temp_dir)
+    
+    # Validate boot architecture is provided
+    boot_arch = known_args.get('boot_arch')
+    
+    if boot_arch is None:
+        print("Error: -boot arch <arch> is required", file=sys.stderr)
+        print("\nUse -h or --help for usage information", file=sys.stderr)
+        sys.exit(1)
+    
+    # Validate boot architecture is supported
+    if boot_arch not in SUPPORTED_ARCHS:
+        print(f"Error: Unknown architecture '{boot_arch}'", file=sys.stderr)
+        print(f"\nSupported architectures: {', '.join(SUPPORTED_ARCHS)}", file=sys.stderr)
+        sys.exit(1)
+    
+    # Validate boot mode is provided
+    boot_mode = known_args.get('boot_mode')
+    
+    # Check if multiboot is set (not yet implemented)
+    if known_args.get('boot_multiboot') is not None:
+        print("Error: -boot multiboot is not yet implemented", file=sys.stderr)
+        sys.exit(1)
+    
+    # Parse drive arguments from unknown args
+    drives = parse_drive_arguments(unknown_args)
+    
+    # Debug output - can be removed in production
+    print(f"Parsed drives: {drives}")
+    
+    # Configure based on architecture
+    if boot_arch in ['zynq', 'zynq7000']:
+        configure_zynq7000(known_args, unknown_args, drives, machine_path)
+    
+
+if __name__ == '__main__':
+    main()
