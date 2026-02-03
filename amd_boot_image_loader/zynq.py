@@ -154,6 +154,7 @@ class ZynqImageHeader(ImageHeader):
         self.partition_count_length: Optional[int] = None # 0x0C
         self.image_name: Optional[str] = None # 0x10 - N: Null-terminated ASCII string
         # Reserved to 64 byte boundary
+        self.partition_headers = []  # List of partition headers for this image
 
 
 class ZynqPartitionHeader(PartitionHeader):
@@ -443,6 +444,20 @@ class ZynqBootImageLoader(BootImageLoader):
             ValueError: If image data is too small.
         """
         return self._detect_width_at_offset(0x20)
+
+    @property
+    def image_headers(self):
+        """Property to access image headers with their partition headers.
+        
+        Returns:
+            List of image headers, each with partition_headers attribute set.
+        """
+        result = []
+        for image_header, partition_headers in self.image:
+            # Attach partition_headers to the image_header
+            image_header.partition_headers = partition_headers
+            result.append(image_header)
+        return result
 
     def parse(self):
         """Parse the Zynq boot image.
