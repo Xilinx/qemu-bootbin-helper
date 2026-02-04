@@ -18,15 +18,36 @@ SUPPORTED_ARCHS = [ 'zynq' ]
 SUPPORTED_MODES = { 'zynq' :        [ ( '8', 'QSPI' ), ( '12', 'SD0' ) ] }
 MULTIBOOT_VALUE = None  # Global multiboot value, updated during verification
 
-APU_ARGS = ""
+APU_ARGS = []
 
-def print_version():
+def get_boot_mode_name(boot_arch: str, boot_mode: str) -> str | None:
+    """
+    Get the boot mode description for a given architecture and mode.
+    
+    Args:
+        boot_arch: Boot architecture (e.g., 'zynq')
+        boot_mode: Boot mode number (e.g., '8', '12')
+        
+    Returns:
+        str: Boot mode description (e.g., 'QSPI', 'SD0') or None if not found
+    """
+    if boot_arch not in SUPPORTED_MODES:
+        return None
+    
+    for mode, desc in SUPPORTED_MODES[boot_arch]:
+        if mode == boot_mode:
+            return desc
+    
+    return None
+
+
+def print_version() -> None:
     """Print version information."""
     print(f"qemu-system-amd-fpga-multiarch version {VERSION}")
     sys.exit(0)
 
 
-def print_usage():
+def print_usage() -> None:
     """Print usage information."""
     # Build the boot modes section
     boot_modes_text = ""
@@ -63,7 +84,7 @@ Examples:
     sys.exit(0)
 
 
-def parse_boot_options(boot_options):
+def parse_boot_options(boot_options: list[str]) -> dict[str, str | bool]:
     """
     Parse boot options in key=value format.
     
@@ -86,7 +107,7 @@ def parse_boot_options(boot_options):
     return boot_config
 
 
-def parse_arguments(args):
+def parse_arguments(args: list[str]) -> tuple[dict[str, str | None], list[str]]:
     """
     Parse command line arguments, handling known arguments and preserving unknown ones.
     
@@ -182,7 +203,7 @@ def parse_arguments(args):
     return known_args, unknown_args
 
 
-def parse_drive_arguments(args):
+def parse_drive_arguments(args: list[str]) -> dict[str, list[dict[str, str]]]:
     """
     Parse -drive and -device arguments from QEMU command line arguments.
     
@@ -300,7 +321,7 @@ def parse_drive_arguments(args):
     return {k: v for k, v in drives.items() if v}
 
 
-def categorize_device_type(device_type):
+def categorize_device_type(device_type: str) -> str:
     """
     Categorize a QEMU device type into a storage interface category.
     
@@ -330,7 +351,7 @@ def categorize_device_type(device_type):
         return 'other'
 
 
-def get_mtd_contents(mtd_file, kernel_file, boot_arch, machine_path, multiboot=0, loader=None):
+def get_mtd_contents(mtd_file: str | None, kernel_file: str | None, boot_arch: str, machine_path: str, multiboot: int = 0, loader = None) -> bool:
     """Extract boot.bin from MTD file and optionally verify it matches the kernel file.
     
     Searches for a valid boot.bin at multiboot offsets (32KB each) in the MTD file.
@@ -350,17 +371,12 @@ def get_mtd_contents(mtd_file, kernel_file, boot_arch, machine_path, multiboot=0
     """
     global MULTIBOOT_VALUE
     
-    if not loader:
-        print(f"Error: Loader class not provided for architecture '{boot_arch}'", file=sys.stderr)
-        return False
-
+    import os
+    
+    # Check if files exist
     if not mtd_file or not machine_path:
         return False
     
-    import os
-    from pathlib import Path
-    
-    # Check if files exist
     if not os.path.exists(mtd_file):
         print(f"Error: MTD file '{mtd_file}' not found", file=sys.stderr)
         return False
@@ -372,7 +388,7 @@ def get_mtd_contents(mtd_file, kernel_file, boot_arch, machine_path, multiboot=0
     if not loader:
         print(f"Error: Loader class not provided for architecture '{boot_arch}'", file=sys.stderr)
         return False
-    
+
     # Search for valid boot.bin starting at multiboot offset
     current_multiboot = multiboot if isinstance(multiboot, int) else 0
     multiboot_offset_size = 32 * 1024  # 32KB per multiboot offset
@@ -390,13 +406,17 @@ def get_mtd_contents(mtd_file, kernel_file, boot_arch, machine_path, multiboot=0
             bootbin = loader(mtd_file, offset)
             bootbin.open()
             # Successfully opened and verified magic
+            bootbin.close()
             break
         except (ValueError, Exception) as e:
-            # Invalid magic or other error, try next offset
-            current_multiboot += 1
-        finally:
+            # Invalid magic or other error, close if opened and try next offset
             if bootbin:
-                bootbin.close()
+                try:
+                    bootbin.close()
+                except Exception:
+                    pass
+            bootbin = None
+            current_multiboot += 1
     else:
         print(f"Error: No valid boot image found in MTD file (searched {starting_multiboot} to {max_multiboot-1})", file=sys.stderr)
         return False
@@ -459,13 +479,13 @@ def get_mtd_contents(mtd_file, kernel_file, boot_arch, machine_path, multiboot=0
                 return False
             
             boot_image_size = max_end_offset
+            bootbin.close()
             
         except Exception as e:
             print(f"Error: Could not parse boot image to determine size: {e}", file=sys.stderr)
-            return False
-        finally:
             if bootbin:
                 bootbin.close()
+            return False
     
     # Extract boot.bin from MTD file at the found offset
     boot_bin_dest = os.path.join(machine_path, 'boot.bin')
@@ -493,7 +513,7 @@ def get_mtd_contents(mtd_file, kernel_file, boot_arch, machine_path, multiboot=0
     return True
 
 
-def get_sd_contents(sd_file, kernel_file, machine_path, multiboot='none'):
+def get_sd_contents(sd_file: str | None, kernel_file: str | None, machine_path: str, multiboot: str | int = 'none') -> bool:
     """Extract boot.bin from SD partition 1 and optionally verify it matches the kernel file.
     
     Args:
@@ -549,7 +569,7 @@ def get_sd_contents(sd_file, kernel_file, machine_path, multiboot='none'):
         return False
 
 
-def extract_boot_bin_from_disk(disk_image, destination, multiboot=0):
+def extract_boot_bin_from_disk(disk_image: str, destination: str, multiboot: int | str = 0) -> int | None:
     """Extract boot.bin from disk image using wic tool.
     
     Args:
@@ -686,24 +706,29 @@ def extract_boot_bin_from_disk(disk_image, destination, multiboot=0):
         return None
 
 
-def configure_zynq(known_args, unknown_args, drives, machine_path):
+def configure_zynq(known_args: dict[str, str | None], unknown_args: list[str], drives: dict[str, list[dict[str, str]]], machine_path: str) -> None:
     """Configure QEMU for Zynq7000 SoC.
     
+    Configures the Zynq7000 boot process by:
+    1. Selecting the appropriate boot file based on boot mode (QSPI or SD0)
+    2. Extracting and verifying boot.bin from the boot device
+    3. Parsing boot.bin to extract individual partition files
+    4. Generating QEMU loader arguments for each partition
+    5. Configuring Zynq-specific registers (SLCR, clocks, OCM)
+    
+    Sets the global APU_ARGS variable with complete QEMU command arguments.
+    Exits on error if boot file cannot be found or processed.
+    
     Args:
-        known_args: Dictionary of known arguments
-        unknown_args: List of unknown arguments to pass through
+        known_args: Dictionary of known arguments (boot_arch, boot_mode, kernel, dtb, etc.)
+        unknown_args: List of unknown arguments to pass through to QEMU
         drives: Dictionary of parsed drive configurations by interface type
-        machine_path: Path to machine working directory
+        machine_path: Path to machine working directory for extracted files
     """
     import os
     
     # Get boot mode description
-    boot_mode = known_args.get('boot_mode')
-    boot_mode_name = None
-    for mode, desc in SUPPORTED_MODES[known_args['boot_arch']]:
-        if mode == boot_mode:
-            boot_mode_name = desc
-            break
+    boot_mode_name = get_boot_mode_name(known_args['boot_arch'], known_args.get('boot_mode'))
     
     # Select boot file based on boot mode
     boot_file = None
@@ -823,7 +848,7 @@ def configure_zynq(known_args, unknown_args, drives, machine_path):
                         if need_dtb and output_path.endswith('.dtb'):
                             qemu_args += f" -dtb {output_path}"
                             need_dtb = False
-            if need_dtb and {known_args.get('dtb')}:
+            if need_dtb and known_args.get('dtb'):
                 qemu_args += f" -dtb {known_args.get('dtb')}"
 
         except Exception as e:
@@ -831,11 +856,25 @@ def configure_zynq(known_args, unknown_args, drives, machine_path):
             sys.exit(1)
     
     global APU_ARGS
-    APU_ARGS = f"{' '.join(unknown_args)} {qemu_args}"
+    APU_ARGS = unknown_args + qemu_args.split()
 
 
-def main():
-    """Main entry point for the AMD FPGA multiarch wrapper."""
+def main() -> None:
+    """Main entry point for the AMD FPGA multiarch wrapper.
+    
+    Orchestrates the complete QEMU boot process:
+    1. Parses command line arguments to extract boot configuration
+    2. Validates boot architecture and mode
+    3. Creates or uses machine working directory for extracted files
+    4. Configures architecture-specific boot settings
+    5. Launches QEMU with appropriate arguments
+    6. Monitors QEMU execution and reports errors
+    
+    Exits with:
+    - 0 on successful QEMU execution
+    - 1 on configuration errors or invalid arguments
+    - QEMU exit code if QEMU fails
+    """
     import os
     import tempfile
     import shutil
@@ -916,15 +955,10 @@ def main():
     print("")
 
     # Get boot mode description
-    boot_mode = known_args.get('boot_mode')
-    boot_mode_name = None
-    for mode, desc in SUPPORTED_MODES[known_args['boot_arch']]:
-        if mode == boot_mode:
-            boot_mode_name = desc
-            break
+    boot_mode_name = get_boot_mode_name(known_args['boot_arch'], known_args.get('boot_mode'))
 
     # Configure based on architecture
-    print(f"Configuring for {boot_arch} mode {boot_mode_name}...")
+    print(f"Configuring for {known_args['boot_arch']} mode {boot_mode_name}...")
     
     if boot_arch == 'zynq':
         configure_zynq(known_args, unknown_args, drives, machine_path)
@@ -933,16 +967,20 @@ def main():
         print(f"ERROR: Nothing to do!", file=sys.stderr)
         sys.exit(1)
 
-    apu_cmd = f"qemu-system-aarch64 {APU_ARGS} -machine-path {machine_path}"
-    print(f"\nAPU instance cmd: {apu_cmd}\n")
+    # qemu-system-aarch64 is valid for both Zynq (32-bit) and the 64-bit SoCs
+    # Build command as list to avoid shell injection vulnerabilities
+    apu_cmd_list = ['qemu-system-aarch64'] + APU_ARGS + ['-machine-path', machine_path]
+    print(f"\nAPU instance cmd: {' '.join(apu_cmd_list)}\n")
 
     process_apu = None
-    if apu_cmd:
-        process_apu = subprocess.Popen(apu_cmd, shell=True, stderr=subprocess.PIPE)
+    apu_rc = 0
+    if apu_cmd_list:
+        process_apu = subprocess.Popen(apu_cmd_list, stderr=subprocess.PIPE)
 
     rc = 0
     error_msg = ""
-    if apu_cmd and process_apu != None:
+
+    if apu_cmd_list and process_apu != None:
         apu_rc = process_apu.wait()
         if apu_rc:
             rc = apu_rc
@@ -951,7 +989,7 @@ def main():
     if apu_rc != 0:
         print(error_msg)
 
-    sys.exit(apu_rc)
+    sys.exit(rc)
 
 
 if __name__ == '__main__':
