@@ -754,6 +754,20 @@ class ZynqmpBootImageLoader(BootImageLoader):
         """
         return self._detect_width_at_offset(0x20)
 
+    @property
+    def image_headers(self):
+        """Property to access image headers with their partition headers.
+        
+        Returns:
+            List of image headers, each with partition_headers attribute set.
+        """
+        result = []
+        for image_header, partition_headers in self.image:
+            # Attach partition_headers to the image_header
+            image_header.partition_headers = partition_headers
+            result.append(image_header)
+        return result
+
     def parse(self):
         """Parse the Zynqmp boot image.
         
