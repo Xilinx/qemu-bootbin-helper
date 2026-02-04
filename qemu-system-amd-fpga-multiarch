@@ -10,6 +10,7 @@
 # and launch qemu for system emulation
 
 import sys
+import subprocess
 from amd_boot_image_loader.zynq import ZynqBootImageLoader
 
 VERSION = "2026.1"
@@ -17,6 +18,7 @@ SUPPORTED_ARCHS = [ 'zynq' ]
 SUPPORTED_MODES = { 'zynq' :        [ ( '8', 'QSPI' ), ( '12', 'SD0' ) ] }
 MULTIBOOT_VALUE = None  # Global multiboot value, updated during verification
 
+APU_ARGS = ""
 
 def print_version():
     """Print version information."""
@@ -468,6 +470,7 @@ def get_mtd_contents(mtd_file, kernel_file, boot_arch, machine_path, multiboot=0
     # Extract boot.bin from MTD file at the found offset
     boot_bin_dest = os.path.join(machine_path, 'boot.bin')
     try:
+        print(f"Extracting boot.bin from MTD offset {offset} to {boot_bin_dest} ({boot_image_size} bytes)")
         with open(mtd_file, 'rb') as f_src, open(boot_bin_dest, 'wb') as f_dst:
             f_src.seek(offset)
             bytes_remaining = boot_image_size
@@ -478,13 +481,12 @@ def get_mtd_contents(mtd_file, kernel_file, boot_arch, machine_path, multiboot=0
                     break
                 f_dst.write(chunk)
                 bytes_remaining -= len(chunk)
-        print(f"Extracted boot.bin from MTD offset {offset} to {boot_bin_dest} ({boot_image_size} bytes)")
     except Exception as e:
         print(f"Error extracting boot.bin from MTD file: {e}", file=sys.stderr)
         return False
 
     if kernel_file:
-        print(f"Extracted boot.bin matches kernel file")
+        print(f"Extracted boot.bin matches -kernel file")
     else:
         print(f"Extracted boot.bin without verification")
 
@@ -533,10 +535,10 @@ def get_sd_contents(sd_file, kernel_file, machine_path, multiboot='none'):
                 kernel_contents = f2.read()
                 
                 if boot_contents == kernel_contents:
-                    print(f"Verified: boot.bin matches kernel file")
+                    print(f"Extracted boot.bin matches -kernel file")
                     return True
                 else:
-                    print(f"Error: boot.bin does not match kernel file", file=sys.stderr)
+                    print(f"Error: boot.bin does not match -kernel file", file=sys.stderr)
                     return False
         else:
             print(f"Extracted boot.bin without verification")
@@ -553,7 +555,7 @@ def extract_boot_bin_from_disk(disk_image, destination, multiboot=0):
     Args:
         disk_image: Path to the disk image file
         destination: Destination path where the file should be copied
-        multiboot: Multiboot value (0 for boot.bin, 1-8191 for boot<num>.bin, 'none' for strict mode)
+        multiboot: Multiboot value (0 for boot.bin, 1-8190 for boot<num>.bin, 'none' for strict mode)
         
     Returns:
         int: Multiboot number of the file found (0 for boot.bin), or None if not found
@@ -635,8 +637,8 @@ def extract_boot_bin_from_disk(disk_image, destination, multiboot=0):
                 return None
         
         # Validate multiboot range
-        if multiboot < 0 or multiboot > 8191:
-            print(f"Error: Multiboot value {multiboot} out of range (0-8191)", file=sys.stderr)
+        if multiboot < 0 or multiboot > 8190:
+            print(f"Error: Multiboot value {multiboot} out of range (0-8190)", file=sys.stderr)
             return None
         
         # Find requested file or next available
@@ -669,13 +671,13 @@ def extract_boot_bin_from_disk(disk_image, destination, multiboot=0):
     
     # Copy the file using wic
     try:
+        print(f"Extracting {target_file} from {disk_image}:1/{target_file} to {destination}...")
         subprocess.run(
             ['wic', 'cp', f'{disk_image}:1/{target_file}', destination],
             check=True,
             capture_output=True,
             text=True
         )
-        print(f"Extracted {target_file} from {disk_image}:1 to {destination}")
         return target_mb
     except subprocess.CalledProcessError as e:
         print(f"Error copying {target_file} from disk image: {e}", file=sys.stderr)
@@ -694,8 +696,6 @@ def configure_zynq(known_args, unknown_args, drives, machine_path):
         machine_path: Path to machine working directory
     """
     import os
-    
-    print("Configuring for Zynq7000 SoC...")
     
     # Get boot mode description
     boot_mode = known_args.get('boot_mode')
@@ -745,7 +745,7 @@ def configure_zynq(known_args, unknown_args, drives, machine_path):
 
     if not boot_file:
         print(f"Error: unable to find a valid boot file")
-        sys.exit(-1)
+        sys.exit(1)
     else:
         # Get user-specified multiboot value (default to 0)
         user_multiboot = known_args.get('boot_multiboot')
@@ -792,9 +792,12 @@ def configure_zynq(known_args, unknown_args, drives, machine_path):
                     
                 # Count total partitions across all images
                 total_partitions = sum(len(partition_headers) for _, partition_headers in loader.image)
-                print(f"Extracting {total_partitions} partition(s) from {len(loader.image)} image(s)...")
+                print(f"There are {total_partitions} partition(s) from {len(loader.image)} image(s)...")
                 
                 for img_idx in range(len(loader.image)):
+                    # Skip FSBL, no reason to load or extract as we can't execute it
+                    if img_idx == 0:
+                        continue
                     image_header, partition_headers = loader.image[img_idx]
                     for part_idx, partition_header in enumerate(partition_headers):
                         # Generate filename for this partition
@@ -824,10 +827,11 @@ def configure_zynq(known_args, unknown_args, drives, machine_path):
                 qemu_args += f" -dtb {known_args.get('dtb')}"
 
         except Exception as e:
-            print(f"Warning: Could not extract partitions from boot.bin: {e}", file=sys.stderr)
+            print(f"Error: Could not extract boot files from boot.bin: {e}", file=sys.stderr)
+            sys.exit(1)
     
-    print(f"QEMU arguments for Zynq7000: {' '.join(unknown_args)} {qemu_args}")
-    pass
+    global APU_ARGS
+    APU_ARGS = f"{' '.join(unknown_args)} {qemu_args}"
 
 
 def main():
@@ -895,24 +899,60 @@ def main():
         # Create temporary directory
         machine_path = tempfile.mkdtemp(prefix='qemu-amd-fpga-')
         temp_created = True
-        print(f"Created temporary machine directory: {machine_path}")
+        #print(f"Created temporary machine directory: {machine_path}")
     
     # Register cleanup function for temporary directory
     def cleanup_temp_dir():
         if temp_created and os.path.exists(machine_path):
             try:
-                #shutil.rmtree(machine_path)
-                print(f"Cleaned up temporary directory: {machine_path}")
+                shutil.rmtree(machine_path)
+                #print(f"Cleaned up temporary directory: {machine_path}")
             except Exception as e:
                 print(f"Warning: Failed to clean up temporary directory: {e}", file=sys.stderr)
     
     if temp_created:
         atexit.register(cleanup_temp_dir)
     
+    print("")
+
+    # Get boot mode description
+    boot_mode = known_args.get('boot_mode')
+    boot_mode_name = None
+    for mode, desc in SUPPORTED_MODES[known_args['boot_arch']]:
+        if mode == boot_mode:
+            boot_mode_name = desc
+            break
+
     # Configure based on architecture
+    print(f"Configuring for {boot_arch} mode {boot_mode_name}...")
+    
     if boot_arch == 'zynq':
         configure_zynq(known_args, unknown_args, drives, machine_path)
     
+    if not APU_ARGS:
+        print(f"ERROR: Nothing to do!", file=sys.stderr)
+        sys.exit(1)
+
+    apu_cmd = f"qemu-system-aarch64 {APU_ARGS} -machine-path {machine_path}"
+    print(f"\nAPU instance cmd: {apu_cmd}\n")
+
+    process_apu = None
+    if apu_cmd:
+        process_apu = subprocess.Popen(apu_cmd, shell=True, stderr=subprocess.PIPE)
+
+    rc = 0
+    error_msg = ""
+    if apu_cmd and process_apu != None:
+        apu_rc = process_apu.wait()
+        if apu_rc:
+            rc = apu_rc
+            error_msg += '\nQEMU APU instance failed (%s):\n%s' % (apu_rc, process_apu.stderr.read().decode())
+
+    if apu_rc != 0:
+        print(error_msg)
+
+    sys.exit(apu_rc)
+
 
 if __name__ == '__main__':
     main()
