@@ -1149,40 +1149,7 @@ def configure_zynqmp(known_args: dict[str, str | None], unknown_args: list[str],
 
     apu_args = ""
     pmu_args = ""
-
-    # ZynqMP-specific register configuration
-    # See UG1085 for register information
-    # Replicate BootROM like behaviour, having loaded SPL and PMU(ROM+FW)
-    #
-    # In an actual device the FSBL will run first, load ATF and setup the
-    # following data structure to tell ATF what to continue booting with.
-    #
-    # In QEMU emulation we start booting directly from ATF, so we need to
-    # setup the structure ourselves.
-    #
-    # Write to OCM (See UG1085 for more information), address 0xfffc0000
-    # the address to boot from (where u-boot is):
-    # fffc0000  58 4c 4e 58  01 00 00 00  |XLNX....|
-    # fffc0008  00 00 00 08  00 00 00 00  |........|
-    # fffc0010  10 00 00 00  00 00 00 00  |........|
-    #
-    # Then write that address (fffc0000) to 0xffd80048 so ATF can find this block
-    #
-    # fffc0008 defines the u-boot load address as 0x8000000, if u-boot is
-    # expected to be elsewhere in memory, you must adjust the value.
-    #
-    # We write the structure as big endian to make it easier to match/read
-    # the table above.  Remember the CPU is running in little endian mode,
-    # with the default resulting in:
-    # 00000000fffc0000: 0x584e4c58 0x00000001 0x08000000 0x00000000
-    # 00000000fffc0010: 0x00000010 0x00000000
-
-    apu_args += " -device loader,addr=0xfffc0000,data=0x584c4e5801000000,data-be=true,data-len=8"
-    apu_args += " -device loader,addr=0xfffc0008,data=0x0000000800000000,data-be=true,data-len=8"
-    apu_args += " -device loader,addr=0xfffc0010,data=0x1000000000000000,data-be=true,data-len=8"
-    # PMU GLOBAL GEN STORAGE6: Tell ATF where the structure is
-    apu_args += " -device loader,addr=0xffd80048,data=0xfffc0000,data-len=4,attrs-secure=on"
-
+    
     # Note if we're running with pmu-firmware, the following starts the system
     apu_args += " -global xlnx,zynqmp-boot.cpu-num=0 -global xlnx,zynqmp-boot.use-pmufw=true"
     # Otherwise you need to bring the Cortex-A53 out of reset with:
@@ -1194,7 +1161,7 @@ def configure_zynqmp(known_args: dict[str, str | None], unknown_args: list[str],
     # Set multiboot register if multiboot value is specified
     if multiboot_val != 0:
         apu_args += f" -device loader,addr=0xffca0010,data={hex(multiboot_val)},data-len=4"
-        # TODO: Fill in the correct magic value for multiboot
+        # This is the boot count, set it to 0 as this is our first boot attempt
         apu_args += " -device loader,addr=0xffd80050,data=0x0,data-len=4"
 
     # Extract boot.bin into individual partition files
@@ -1216,6 +1183,7 @@ def configure_zynqmp(known_args: dict[str, str | None], unknown_args: list[str],
                 ZynqmpPartitionHeader.DestinationCpu.R5_LOCKSTEP: 4,  # Lockstep uses R5_0's cpu-num
             }
             
+            trusted_firmware = 0
             with ZynqmpBootImageLoader(boot_bin_path, 0) as loader:
                 loader.parse()
                     
@@ -1223,7 +1191,6 @@ def configure_zynqmp(known_args: dict[str, str | None], unknown_args: list[str],
                 total_partitions = sum(len(partition_headers) for _, partition_headers in loader.image)
                 print(f"There are {total_partitions} partition(s) from {len(loader.image)} image(s)...")
                 
-                # TODO: Direct the extracted files to the correct CPU
                 for img_idx in range(len(loader.image)):
                     # Skip FSBL (first image), no reason to load or extract as we can't execute it
                     if img_idx == 0:
@@ -1266,6 +1233,46 @@ def configure_zynqmp(known_args: dict[str, str | None], unknown_args: list[str],
                                 apu_args += f",cpu-num={cpu_num}"
                                 enabled_cpu_nums.add(cpu_num)
 
+                            if dest_cpu == ZynqmpPartitionHeader.DestinationCpu.A53_0 and trusted_firmware and img_idx > trusted_firmware and load_addr != 0x00000000 and execution_addr != 0x00000000:
+                                # ZynqMP-specific register configuration
+                                # See UG1085 for register information
+                                # Replicate BootROM like behaviour, having loaded SPL and PMU(ROM+FW)
+                                #
+                                # In an actual device the FSBL will run first, load ATF and setup the
+                                # following data structure to tell ATF what to continue booting with.
+                                #
+                                # In QEMU emulation we start booting directly from ATF, so we need to
+                                # setup the structure ourselves.
+                                #
+                                # Write to OCM (See UG1085 for more information), address 0xfffc0000
+                                # the address to boot from (where u-boot is):
+                                # fffc0000  58 4c 4e 58  01 00 00 00  |XLNX....|
+                                # fffc0008  00 00 00 08  00 00 00 00  |........|
+                                # fffc0010  10 00 00 00  00 00 00 00  |........|
+                                #
+                                # Then write that address (fffc0000) to 0xffd80048 so ATF can find this block
+                                #
+                                # fffc0008 defines the u-boot load address as 0x8000000, if u-boot is
+                                # expected to be elsewhere in memory, you must adjust the value.
+                                #
+                                # We write the structure as big endian to make it easier to match/read
+                                # the table above.  Remember the CPU is running in little endian mode,
+                                # with the default resulting in:
+                                # 00000000fffc0000: 0x584e4c58 0x00000001 0x08000000 0x00000000
+                                # 00000000fffc0010: 0x00000010 0x00000000
+                                #
+                                # Note: load and execution address should be the same, so use load_addr
+                                apu_args += " -device loader,addr=0xfffc0000,data=0x584c4e5801000000,data-be=true,data-len=8"
+                                # Byte-swap the 32-bit load_addr and shift to upper 32-bits for correct big-endian representation
+                                be_load_addr = int.from_bytes(load_addr.to_bytes(4, 'little'), 'big') << 32
+                                apu_args += f" -device loader,addr=0xfffc0008,data=0x{be_load_addr:016x},data-be=true,data-len=8"
+                                apu_args += " -device loader,addr=0xfffc0010,data=0x1000000000000000,data-be=true,data-len=8"
+                                # PMU GLOBAL GEN STORAGE6: Tell ATF where the structure is
+                                apu_args += " -device loader,addr=0xffd80048,data=0xfffc0000,data-len=4,attrs-secure=on"
+                            
+                            if dest_cpu == ZynqmpPartitionHeader.DestinationCpu.A53_0 and trusted_firmware == 0 and partition_header.get_trustzone():
+                                # We found a trusted firmware, next image for the APU needs to be used as the secondary loader/application
+                                trusted_firmware = img_idx
 
         except Exception as e:
             print(f"Error: Could not extract boot files from boot.bin: {e}", file=sys.stderr)
