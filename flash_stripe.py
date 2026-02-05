@@ -19,8 +19,20 @@ Based on the flash_stripe utility from Xilinx/QEMU.
 """
 
 import sys
+import os
 import argparse
 from flash_stripe import stripe, unstripe
+
+
+def create_progress_callback(total_size: int, label: str = "Progress"):
+    """Create a callback that displays current offset / total file size."""
+    def progress_callback(offset: int) -> None:
+        percentage = 100.0 * offset / total_size if total_size > 0 else 0
+        print(f"\r{label}: {offset} / {total_size} bytes ({percentage:.1f}%)", 
+              end='', file=sys.stderr)
+        if offset >= total_size:
+            print(file=sys.stderr)  # Newline at end
+    return progress_callback
 
 
 def main():
@@ -34,6 +46,8 @@ def main():
                         help='Use big-endian bit ordering')
     parser.add_argument('--byte-wise', action='store_true',
                         help='Byte-wise mode (no bit-level transformation)')
+    parser.add_argument('--no-sparse', action='store_true',
+                        help='Disable sparse file optimization (write all zeros)')
     parser.add_argument('files', nargs='+',
                         help='Files to process (first is input/output, rest are output/input)')
     
@@ -42,12 +56,22 @@ def main():
     if len(args.files) < 2:
         parser.error('At least 2 files are required')
     
+    sparse = not args.no_sparse
+    
     if args.unstripe:
         # First N-1 files are inputs, last is output
-        result = unstripe(args.files[:-1], args.files[-1], args.be, args.byte_wise)
+        input_files = args.files[:-1]
+        output_file = args.files[-1]
+        total_size = os.path.getsize(input_files[0]) if os.path.exists(input_files[0]) else 0
+        callback = create_progress_callback(total_size, "Unstriping")
+        result = unstripe(input_files, output_file, args.be, args.byte_wise, callback, sparse)
     else:
         # First file is input, rest are outputs
-        result = stripe(args.files[0], args.files[1:], args.be, args.byte_wise)
+        input_file = args.files[0]
+        output_files = args.files[1:]
+        total_size = os.path.getsize(input_file) if os.path.exists(input_file) else 0
+        callback = create_progress_callback(total_size, "Striping")
+        result = stripe(input_file, output_files, args.be, args.byte_wise, callback, sparse)
     
     sys.exit(0 if result else 1)
 
