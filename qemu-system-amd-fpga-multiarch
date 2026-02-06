@@ -1163,6 +1163,8 @@ def configure_zynqmp(known_args: dict[str, str | None], unknown_args: list[str],
         try:
             # Track which CPU numbers have been enabled (0-5)
             enabled_cpu_nums = set()
+            # Track whether R5 CPUs have been targeted
+            r5_cpus_used = set()
             
             # Map destination CPU to QEMU cpu-num value
             from amd_boot_image_loader.zynqmp import ZynqmpPartitionHeader
@@ -1226,6 +1228,10 @@ def configure_zynqmp(known_args: dict[str, str | None], unknown_args: list[str],
                                 apu_args += f",cpu-num={cpu_num}"
                                 enabled_cpu_nums.add(cpu_num)
 
+                            # Track R5 CPU usage for later configuration
+                            if dest_cpu in (ZynqmpPartitionHeader.DestinationCpu.R5_0, ZynqmpPartitionHeader.DestinationCpu.R5_1):
+                                r5_cpus_used.add(dest_cpu)
+
                             if dest_cpu == ZynqmpPartitionHeader.DestinationCpu.A53_0 and trusted_firmware and img_idx > trusted_firmware:
                                 # ZynqMP-specific register configuration
                                 # See UG1085 for register information
@@ -1266,6 +1272,31 @@ def configure_zynqmp(known_args: dict[str, str | None], unknown_args: list[str],
                             if dest_cpu == ZynqmpPartitionHeader.DestinationCpu.A53_0 and trusted_firmware == 0 and partition_header.get_trustzone():
                                 # We found a trusted firmware, next image for the APU needs to be used as the secondary loader/application
                                 trusted_firmware = img_idx
+                
+                # After all partitions are processed, check if R5 CPUs were used
+                if r5_cpus_used:
+                    r5_0_used = ZynqmpPartitionHeader.DestinationCpu.R5_0 in r5_cpus_used
+                    r5_1_used = ZynqmpPartitionHeader.DestinationCpu.R5_1 in r5_cpus_used
+                    
+                    if r5_0_used and r5_1_used:
+                        print("  R5 configuration: Both R5_0 and R5_1 CPUs were used")
+                    elif r5_0_used:
+                        print("  R5 configuration: R5_0 CPU was used")
+                    elif r5_1_used:
+                        print("  R5 configuration: R5_1 CPU was used")
+                    
+                    # ZynqMP-specific register configuration for R5
+                    # See UG1085 for register information
+                    # 0xFF5E023C - CRL_APB: RST_LPD_TOP: Contains various resets, including R5_0 and R5_1
+                    # Compute data value based on which R5 CPUs are used (bit 0 = R5_0, bit 1 = R5_1)
+                    rst_lpd_top = 0x80008fdc  # Base value with bits 0 and 1 cleared
+                    if r5_0_used:
+                        rst_lpd_top |= 0x1  # Enable bit 0 for R5_0
+                    if r5_1_used:
+                        rst_lpd_top |= 0x2  # Enable bit 1 for R5_1
+                    apu_args += f" -device loader,addr=0xff5e023c,data=0x{rst_lpd_top:08x},data-len=4"
+                    # Not sure what this register is for
+                    apu_args += " -device loader,addr=0xff9a0000,data=0x80000218,data-len=4"
 
         except Exception as e:
             print(f"Error: Could not extract boot files from boot.bin: {e}", file=sys.stderr)
