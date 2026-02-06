@@ -973,9 +973,7 @@ def configure_zynq(known_args: dict[str, str | None], unknown_args: list[str], d
                         print(f"  Extracting partition {img_idx}.{part_idx}: {output_path}")
                         loader.extract(img_idx, part_idx, output_path)
                         apu_args += f" -device loader,file={output_path},addr=0x{partition_header.destination_load_address:08x},force-raw=on"
-                        if enable_cpu and partition_header.destination_load_address != 0x00000000 and partition_header.destination_execution_address != 0x00000000:
-                            # The first file that isn't set to execute from 0x00000000 is likely
-                            # the application we need to start executing.
+                        if enable_cpu:
                             apu_args += ",cpu-num=0"
                             enable_cpu = False
                         if need_dtb and output_path.endswith('.dtb'):
@@ -1223,12 +1221,12 @@ def configure_zynqmp(known_args: dict[str, str | None], unknown_args: list[str],
                             # Get the cpu-num for this destination CPU
                             cpu_num = cpu_num_map[dest_cpu]
                             
-                            # Only add cpu-num if this is the first partition for this CPU and has valid addresses
-                            if cpu_num not in enabled_cpu_nums and load_addr != 0x00000000 and execution_addr != 0x00000000:
+                            # Only add cpu-num if this is the first partition for this CPU that has valid addresses
+                            if (cpu_num not in enabled_cpu_nums):
                                 apu_args += f",cpu-num={cpu_num}"
                                 enabled_cpu_nums.add(cpu_num)
 
-                            if dest_cpu == ZynqmpPartitionHeader.DestinationCpu.A53_0 and trusted_firmware and img_idx > trusted_firmware and load_addr != 0x00000000 and execution_addr != 0x00000000:
+                            if dest_cpu == ZynqmpPartitionHeader.DestinationCpu.A53_0 and trusted_firmware and img_idx > trusted_firmware:
                                 # ZynqMP-specific register configuration
                                 # See UG1085 for register information
                                 # Replicate BootROM like behaviour, having loaded SPL and PMU(ROM+FW)
