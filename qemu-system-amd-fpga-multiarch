@@ -16,7 +16,7 @@ from amd_boot_image_loader.zynqmp import ZynqmpBootImageLoader
 
 VERSION = "2026.1"
 SUPPORTED_ARCHS = [ 'zynq' , 'zynqmp']
-SUPPORTED_MODES = { 'zynq' :        [ ( '8', 'QSPI' ), ( '12', 'SD0' ) ],
+SUPPORTED_MODES = { 'zynq' :        [ ( '1', 'QSPI' ), ( '5', 'SD0' ) ],
                     'zynqmp':       [ ( '1', 'QSPI' ), ( '2', 'QSPI' ), ( '3', 'SD0' ), ( '5', 'SD1' ), ( '6', 'eMMC1' )  ],
                     }
 MULTIBOOT_VALUE = None  # Global multiboot value, updated during verification
@@ -80,10 +80,6 @@ Optional Arguments:
   -h, -help, --help        Display this help message
 
 All other options are passed through to the underlying QEMU system.
-
-Examples:
-  qemu-system-amd-fpga-multiarch -boot arch=zynq -boot mode=8 -kernel image.elf
-  qemu-system-amd-fpga-multiarch -boot arch=zynq -boot mode=12 -kernel zImage -dtb system.dtb
 """
     print(usage_text)
     sys.exit(0)
@@ -118,7 +114,6 @@ def parse_arguments(args: list[str]) -> tuple[dict[str, str | None], list[str]]:
     
     Known arguments:
     - "-boot <option>": Boot options (key=value format)
-      Examples: -boot arch=zynq -boot mode=8 -boot multiboot=0x1000
     - "-kernel <path>": Kernel image path
     - "-dtb <path>": APU device tree path
     - "--version": Display version
