@@ -19,8 +19,6 @@ SUPPORTED_ARCHS = [ 'zynq' , 'zynqmp']
 SUPPORTED_MODES = { 'zynq' :        [ ( '1', 'QSPI' ), ( '5', 'SD0' ) ],
                     'zynqmp':       [ ( '1', 'QSPI' ), ( '2', 'QSPI' ), ( '3', 'SD0' ), ( '5', 'SD1' ), ( '6', 'eMMC1' )  ],
                     }
-MULTIBOOT_VALUE = None  # Global multiboot value, updated during verification
-
 QEMU_APU_ARGS = []
 QEMU_PMU_ARGS = []
 
@@ -114,6 +112,7 @@ def parse_arguments(args: list[str]) -> tuple[dict[str, str | None], list[str]]:
     
     Known arguments:
     - "-boot <option>": Boot options (key=value format)
+      Examples: -boot arch=zynq -boot mode=1 -boot multiboot=0x1000
     - "-kernel <path>": Kernel image path
     - "-dtb <path>": APU device tree path
     - "--version": Display version
@@ -432,7 +431,6 @@ def get_mtd_contents(mtd_file: str | None, kernel_file: str | None, boot_arch: s
     """Extract boot.bin from MTD file and optionally verify it matches the kernel file.
     
     Searches for a valid boot.bin at multiboot offsets (32KB each) in the MTD file.
-    Updates global MULTIBOOT_VALUE if a valid boot image is found.
     Extracts boot.bin from MTD file to machine_path.
     
     Args:
@@ -447,8 +445,6 @@ def get_mtd_contents(mtd_file: str | None, kernel_file: str | None, boot_arch: s
     Returns:
         int: Multiboot value of loaded boot image, or -1 on failure
     """
-    global MULTIBOOT_VALUE
-    
     import os
     from flash_stripe import unstripe
     
@@ -522,11 +518,6 @@ def get_mtd_contents(mtd_file: str | None, kernel_file: str | None, boot_arch: s
     if current_multiboot != multiboot:
         print(f"Note: Valid boot image found at multiboot {current_multiboot} (searched from {multiboot})")
         
-    # Update global multiboot value
-    if MULTIBOOT_VALUE != current_multiboot:
-        MULTIBOOT_VALUE = current_multiboot
-        print(f"Updated global multiboot value to: {MULTIBOOT_VALUE}")
-    
     # Determine the size of the boot image to extract
     if kernel_file:
         # If kernel provided, use its size for comparison and extraction
@@ -930,8 +921,11 @@ def configure_zynq(known_args: dict[str, str | None], unknown_args: list[str], d
         apu_args += f" -boot mode={known_args.get('boot_mode')}"
 
     # This does not work, but Zynq is simple enough it likely isn't required
-    #if MULTIBOOT_VALUE:
-    #    apu_args += f" -device loader,addr=0xf800702c,data={hex(MULTIBOOT_VALUE & 0xFFF)},data-len=4"
+    #if multiboot_val:
+    #    # XDCFG_UNLOCK_OFFSET: Unlock the devci configuration registers
+    #    apu_args += " -device loader,addr=0xf8007034,data=0x757bdf0d,data-len=4"
+    #    # XDCFG_MULTIBOOT_ADDR_OFFSET: Multiboot offset register
+    #    apu_args += f" -device loader,addr=0xf800702c,data={hex(multiboot_val & 0xFFF)},data-len=4"
 
     # Extract boot.bin into individual partition files
     boot_bin_path = os.path.join(machine_path, 'boot.bin')
