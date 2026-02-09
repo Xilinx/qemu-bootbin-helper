@@ -2204,15 +2204,15 @@ def main() -> None:
 
     if QEMU_PMU_ARGS and boot_arch == 'zynqmp':
         mb_cmd_list = ['qemu-system-microblazeel'] + QEMU_PMU_ARGS + ['-machine-path', machine_path]
-        print(f"\nPMU instance cmd: {' '.join(mb_cmd_list)}\n")
+        mb_type = "PMU"
 
     elif QEMU_PLM_ARGS and boot_arch in ['versal', 'versal2ve2vm']:
         mb_cmd_list = ['qemu-system-microblazeel'] + QEMU_PLM_ARGS + ['-machine-path', machine_path]
-        print(f"\nPLM instance cmd: {' '.join(mb_cmd_list)}\n")
+        mb_type = "PLM"
 
     if QEMU_ASU_ARGS and boot_arch == 'versal2ve2vm':
         rv_cmd_list = ['qemu-system-riscv32'] + QEMU_ASU_ARGS + ['-machine-path', machine_path]
-        print(f"\nASU instance cmd: {' '.join(rv_cmd_list)}\n")
+        rv_type = "ASU"
 
     # qemu-system-aarch64 is valid for both Zynq (32-bit) and the 64-bit SoCs
     # Build command as list to avoid shell injection vulnerabilities
@@ -2224,9 +2224,11 @@ def main() -> None:
     process_apu = None
 
     if mb_cmd_list:
+        print(f"\n{mb_type} instance cmd: {' '.join(mb_cmd_list)}\n")
         process_mb = subprocess.Popen(mb_cmd_list, stderr=subprocess.PIPE)
 
     if rv_cmd_list:
+        print(f"\n{rv_type} instance cmd: {' '.join(rv_cmd_list)}\n")
         process_rv = subprocess.Popen(rv_cmd_list, stderr=subprocess.PIPE)
 
     apu_rc = 0
@@ -2240,27 +2242,38 @@ def main() -> None:
         apu_rc = process_apu.wait()
         if apu_rc:
             rc = apu_rc
-            error_msg += f"\nQEMU {apu_cmd_list[0]} instance failed ({apu_rc}):\n{process_apu.stderr.read().decode()}"
+            error_msg += f"\nAPU instance {apu_cmd_list[0]} failed ({apu_rc}):\n{process_apu.stderr.read().decode()}"
+            # If APU failed, terminate other processes if still running
+            if process_mb and process_mb.poll() is None:
+                process_mb.terminate()
+            if process_rv and process_rv.poll() is None:
+                process_rv.terminate()
             
     try:
         if mb_cmd_list and process_mb != None:
-            mb_rc = process_mb.wait()
-            if mb_rc:
-                rc = mb_rc
-                error_msg += f"\nQEMU {mb_cmd_list[0]} instance failed ({mb_rc}):\n{process_mb.stderr.read().decode()}"
+            # Check if process already exited before waiting
+            mb_rc = process_mb.poll()
+            if mb_rc is None:
+                mb_rc = process_mb.wait()
+            if mb_rc: # < 0 process was terminated
+                rc = rc + mb_rc
+                error_msg += f"\n{mb_type} instance {mb_cmd_list[0]} failed ({mb_rc}):\n{process_mb.stderr.read().decode()}"
     except (subprocess.TimeoutExpired, KeyboardInterrupt):
         process_mb.kill()
     
     try:
         if rv_cmd_list and process_rv != None:
+            # Check if process already exited before waiting
             rv_rc = process_rv.poll()
-            if rv_rc:
-                rc = rv_rc
-                f"\nQEMU {rv_cmd_list[0]} instance failed ({rv_rc}):\n{process_rv.stderr.read().decode()}"
+            if rv_rc is None:
+                rv_rc = process_rv.wait()
+            if rv_rc: # < 0 process was terminated
+                rc = rc + rv_rc
+                error_msg += f"\nQEMU {rv_cmd_list[0]} failed ({rv_rc}):\n{process_rv.stderr.read().decode()}"
     except (subprocess.TimeoutExpired, KeyboardInterrupt):
         process_rv.kill()
 
-    if apu_rc != 0:
+    if error_msg:
         print(error_msg)
 
     sys.exit(rc)
