@@ -14,16 +14,19 @@ import subprocess
 from amd_boot_image_loader.zynq import ZynqBootImageLoader
 from amd_boot_image_loader.zynqmp import ZynqmpBootImageLoader
 from amd_boot_image_loader.versal import VersalBootImageLoader
+from amd_boot_image_loader.versal_2ve_2vm import Versal2VE2VMBootImageLoader
 
 VERSION = "2026.1"
-SUPPORTED_ARCHS = [ 'zynq' , 'zynqmp', 'versal']
+SUPPORTED_ARCHS = [ 'zynq' , 'zynqmp', 'versal', 'versal2ve2vm']
 SUPPORTED_MODES = { 'zynq' :        [ ( '1', 'QSPI' ), ( '5', 'SD0' ) ],
                     'zynqmp':       [ ( '1', 'QSPI' ), ( '2', 'QSPI' ), ( '3', 'SD0' ), ( '5', 'SD1' ), ( '6', 'eMMC1' )  ],
                     'versal':       [ ( '1', 'QSPI' ), ( '2', 'QSPI' ), ( '3', 'SD0' ), ( '5', 'SD1' ), ( '6', 'eMMC1' ), ( '8', 'OSPI'), ( '14', 'SD1' )],
+                    'versal2ve2vm': [ ( '1', 'QSPI' ), ( '2', 'QSPI' ), ( '3', 'SD0' ), ( '5', 'SD1' ), ( '6', 'eMMC1' ), ( '8', 'OSPI'), ( '11', 'UFS' )],
                     }
 QEMU_APU_ARGS = []
 QEMU_PMU_ARGS = []
 QEMU_PLM_ARGS = []
+QEMU_ASU_ARGS = []
 
 def get_boot_mode_name(boot_arch: str, boot_mode: str) -> str | None:
     """
@@ -77,8 +80,9 @@ Optional Arguments:
   -dtb <path>              Specify APU device tree path
   -machine-path <path>     Specify machine working directory
   -pmu-args <args>         Arguments passed to PMU emulation (zynqmp only)
-  -plm-args <args>         Arguments passed to PLM emulation (versal only)
-                           Note: -pmu-args and -plm-args cannot be used together
+  -plm-args <args>         Arguments passed to PLM emulation (versal, versal2ve2vm)
+  -asu-args <args>         Arguments passed to ASU emulation (versal2ve2vm only)
+                           Note: -pmu-args cannot be used with -plm-args or -asu-args
   --version                Display version information
   -h, -help, --help        Display this help message
 
@@ -134,7 +138,8 @@ def parse_arguments(args: list[str]) -> tuple[dict[str, str | None], list[str]]:
         'dtb': None,
         'machine_path': None,
         'pmu_args': None,
-        'plm_args': None
+        'plm_args': None,
+        'asu_args': None
     }
     unknown_args = []
     boot_options = []
@@ -211,6 +216,16 @@ def parse_arguments(args: list[str]) -> tuple[dict[str, str | None], list[str]]:
                 # No value provided, treat as unknown
                 unknown_args.append(arg)
                 i += 1
+        elif arg == '-asu-args':
+            # Handle -asu-args <args>
+            if i + 1 < len(args):
+                known_args['asu_args'] = args[i + 1]
+                i += 2
+                continue
+            else:
+                # No value provided, treat as unknown
+                unknown_args.append(arg)
+                i += 1
         else:
             # Unknown argument, preserve it
             unknown_args.append(arg)
@@ -226,9 +241,13 @@ def parse_arguments(args: list[str]) -> tuple[dict[str, str | None], list[str]]:
         if 'multiboot' in boot_config:
             known_args['boot_multiboot'] = boot_config['multiboot']
      
-    # Check for mutual exclusivity of -pmu-args and -plm-args
+    # Check for mutual exclusivity of -pmu-args with -plm-args and -asu-args
     if known_args.get('pmu_args') and known_args.get('plm_args'):
         print(f"Error: -pmu-args and -plm-args cannot be used together", file=sys.stderr)
+        sys.exit(1)
+    
+    if known_args.get('pmu_args') and known_args.get('asu_args'):
+        print(f"Error: -pmu-args and -asu-args cannot be used together", file=sys.stderr)
         sys.exit(1)
     
     # Handle PMU arguments (only valid for zynqmp)
@@ -243,15 +262,26 @@ def parse_arguments(args: list[str]) -> tuple[dict[str, str | None], list[str]]:
             print(f"Error: PMU arguments are only supported for zynqmp", file=sys.stderr)
             sys.exit(1)
     
-    # Handle PLM arguments (only valid for versal)
+    # Handle PLM arguments (only valid for versal and versal2ve2vm)
     if known_args.get('plm_args'):
-        if known_args['boot_arch'] == 'versal':
+        if known_args['boot_arch'] in ['versal', 'versal2ve2vm']:
             known_plm_args, unknown_plm_args = parse_plm_arguments(known_args['plm_args'])
             # Store known PLM args back into known_args for later use
             known_args['plm_hw_dtb'] = known_plm_args.get('hw_dtb')
             known_args['plm_unknown'] = unknown_plm_args
         else:
-            print(f"Error: PLM arguments are only supported for versal", file=sys.stderr)
+            print(f"Error: PLM arguments are only supported for versal and versal2ve2vm", file=sys.stderr)
+            sys.exit(1)
+    
+    # Handle ASU arguments (only valid for versal2ve2vm)
+    if known_args.get('asu_args'):
+        if known_args['boot_arch'] == 'versal2ve2vm':
+            known_asu_args, unknown_asu_args = parse_asu_arguments(known_args['asu_args'])
+            # Store known ASU args back into known_args for later use
+            known_args['asu_hw_dtb'] = known_asu_args.get('hw_dtb')
+            known_args['asu_unknown'] = unknown_asu_args
+        else:
+            print(f"Error: ASU arguments are only supported for versal2ve2vm", file=sys.stderr)
             sys.exit(1)
 
     return known_args, unknown_args
@@ -353,6 +383,48 @@ def parse_plm_arguments(args_string: str) -> tuple[dict[str, str | None], list[s
     return known_plm_args, unknown_plm_args
 
 
+def parse_asu_arguments(args_string: str) -> tuple[dict[str, str | None], list[str]]:
+    """Parse ASU command line arguments, handling known arguments and preserving unknown ones.
+    
+    Known ASU arguments:
+    - "-hw-dtb <path>": Hardware device tree path
+    
+    Args:
+        args_string: String containing ASU arguments
+        
+    Returns:
+        tuple: (known_asu_args dict, unknown_asu_args list)
+    """
+    known_asu_args = {
+        'hw_dtb': None
+    }
+    unknown_asu_args = []
+    
+    # Split the args string into a list
+    args = args_string.split()
+    
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        
+        if arg == '-hw-dtb':
+            # Handle -hw-dtb <path>
+            if i + 1 < len(args):
+                known_asu_args['hw_dtb'] = args[i + 1]
+                i += 2
+                continue
+            else:
+                # No value provided, treat as unknown
+                unknown_asu_args.append(arg)
+                i += 1
+        else:
+            # Unknown argument, preserve it
+            unknown_asu_args.append(arg)
+            i += 1
+    
+    return known_asu_args, unknown_asu_args
+
+
 def parse_drive_arguments(args: list[str]) -> dict[str, list[dict[str, str]]]:
     """
     Parse -drive and -device arguments from QEMU command line arguments.
@@ -447,6 +519,10 @@ def parse_drive_arguments(args: list[str]) -> dict[str, list[dict[str, str]]]:
                     if drive_id in drives_by_id:
                         drive = drives_by_id[drive_id]
                         drive['device_type'] = device_type
+                        # Copy all device properties to drive (bus, channel, scsi-id, lun, logical_block_size, etc.)
+                        for key, value in device_config.items():
+                            if key != 'drive':  # Don't override the drive id reference
+                                drive[key] = value
                         
                         # Re-categorize based on device type
                         # Remove from original category
@@ -675,7 +751,7 @@ def get_mtd_contents(mtd_file: str | None, kernel_file: str | None, boot_arch: s
     return current_multiboot
 
 
-def get_sd_contents(sd_file: str | None, kernel_file: str | None, machine_path: str, multiboot: str | int = 'none') -> int:
+def get_sd_contents(sd_file: str | None, kernel_file: str | None, machine_path: str, multiboot: str | int = 'none', sector_size: int | None = None) -> int:
     """Extract boot.bin from SD partition 1 and optionally verify it matches the kernel file.
     
     Args:
@@ -683,6 +759,7 @@ def get_sd_contents(sd_file: str | None, kernel_file: str | None, machine_path: 
         kernel_file: Path to the kernel file specified with -kernel (optional, if None skips verification)
         machine_path: Path to machine working directory for extraction
         multiboot: Multiboot value ('none' for strict boot.bin only, or numeric value)
+        sector_size: Logical block size for wic commands (optional)
         
     Returns:
         int: Multiboot value of loaded boot image, or -1 on failure
@@ -704,7 +781,7 @@ def get_sd_contents(sd_file: str | None, kernel_file: str | None, machine_path: 
         
         # Extract boot.bin from SD image
         boot_bin_dest = os.path.join(machine_path, 'boot.bin')
-        result = extract_boot_bin_from_disk(sd_file, boot_bin_dest, multiboot=multiboot)
+        result = extract_boot_bin_from_disk(sd_file, boot_bin_dest, multiboot=multiboot, sector_size=sector_size)
         
         if result is None:
             print(f"Error: Filesystem is missing boot.bin", file=sys.stderr)
@@ -731,13 +808,14 @@ def get_sd_contents(sd_file: str | None, kernel_file: str | None, machine_path: 
         return -1
 
 
-def extract_boot_bin_from_disk(disk_image: str, destination: str, multiboot: int | str = 0) -> int | None:
+def extract_boot_bin_from_disk(disk_image: str, destination: str, multiboot: int | str = 0, sector_size: int | None = None) -> int | None:
     """Extract boot.bin from disk image using wic tool.
     
     Args:
         disk_image: Path to the disk image file
         destination: Destination path where the file should be copied
         multiboot: Multiboot value (0 for boot.bin, 1-8190 for boot<num>.bin, 'none' for strict mode)
+        sector_size: Logical block size to pass to wic commands (optional)
         
     Returns:
         int: Multiboot number of the file found (0 for boot.bin), or None if not found
@@ -763,8 +841,13 @@ def extract_boot_bin_from_disk(disk_image: str, destination: str, multiboot: int
     
     # Get directory listing from partition 1
     try:
+        wic_ls_cmd = ['wic', 'ls']
+        if sector_size is not None:
+            wic_ls_cmd.extend(['--sector-size', str(sector_size)])
+        wic_ls_cmd.append(f'{disk_image}:1')
+        
         result = subprocess.run(
-            ['wic', 'ls', f'{disk_image}:1'],
+            wic_ls_cmd,
             capture_output=True,
             text=True,
             check=True
@@ -854,8 +937,13 @@ def extract_boot_bin_from_disk(disk_image: str, destination: str, multiboot: int
     # Copy the file using wic
     try:
         print(f"Extracting {target_file} from {disk_image}:1/{target_file} to {destination}...")
+        wic_cp_cmd = ['wic', 'cp']
+        if sector_size is not None:
+            wic_cp_cmd.extend(['--sector-size', str(sector_size)])
+        wic_cp_cmd.extend([f'{disk_image}:1/{target_file}', destination])
+        
         subprocess.run(
-            ['wic', 'cp', f'{disk_image}:1/{target_file}', destination],
+            wic_cp_cmd,
             check=True,
             capture_output=True,
             text=True
@@ -895,6 +983,7 @@ def configure_zynq(known_args: dict[str, str | None], unknown_args: list[str], d
     # Select boot file based on boot mode
     boot_file = None
     boot_file2 = None
+    boot_drive = None  # Store the drive object to access properties like logical_block_size
     
     if boot_mode_name == 'QSPI':
         # QSPI boot uses MTD device
@@ -940,15 +1029,16 @@ def configure_zynq(known_args: dict[str, str | None], unknown_args: list[str], d
             
             if sd0_drive:
                 boot_file = sd0_drive.get('file')
+                boot_drive = sd0_drive  # Store drive for logical_block_size
                 print(f"Using SD device with index 0 for SD0 boot: {boot_file}")
             else:
                 # Fallback to first SD device if no index specified
-                boot_file = drives['sd'][0].get('file')
+                boot_drive = drives['sd'][0]
+                boot_file = boot_drive.get('file')
                 print(f"Using first SD device for SD0 boot: {boot_file}")
         else:
             print("Error: SD0 boot mode selected but no SD device found", file=sys.stderr)
             sys.exit(1)
-    
     # Verify boot file contents if kernel is specified
     kernel_file = known_args.get('kernel')
     if not boot_file:
@@ -977,7 +1067,10 @@ def configure_zynq(known_args: dict[str, str | None], unknown_args: list[str], d
                 multiboot_val = actual_multiboot
         elif boot_mode_name == 'SD0':
             # For Zynq7000, only boot.bin is supported (multiboot='none')
-            actual_multiboot = get_sd_contents(boot_file, kernel_file, machine_path, multiboot='none')
+            sector_size = None
+            if boot_drive and 'logical_block_size' in boot_drive:
+                sector_size = int(boot_drive['logical_block_size'])
+            actual_multiboot = get_sd_contents(boot_file, kernel_file, machine_path, multiboot='none', sector_size=sector_size)
             if actual_multiboot == -1:
                 sys.exit(1)
             if actual_multiboot != multiboot_val:
@@ -1082,6 +1175,7 @@ def configure_zynqmp(known_args: dict[str, str | None], unknown_args: list[str],
     boot_file = None
     boot_file2 = None
     
+    boot_drive = None  # Store the drive object to access properties like logical_block_size
     if boot_mode_name == 'QSPI':
         # QSPI boot uses MTD device
         # QSPI: index 0 alone = single flash, index 0+1 = split/striped flash
@@ -1125,6 +1219,7 @@ def configure_zynqmp(known_args: dict[str, str | None], unknown_args: list[str],
                     break
             
             if sd0_drive:
+                boot_drive = sd0_drive
                 boot_file = sd0_drive.get('file')
                 print(f"Using SD device with index 0 for SD0 boot: {boot_file}")
             else:
@@ -1146,6 +1241,7 @@ def configure_zynqmp(known_args: dict[str, str | None], unknown_args: list[str],
                     break
             
             if sd1_drive:
+                boot_drive = sd1_drive
                 boot_file = sd1_drive.get('file')
                 print(f"Using SD device with index 1 for SD1 boot: {boot_file}")
             else:
@@ -1203,7 +1299,10 @@ def configure_zynqmp(known_args: dict[str, str | None], unknown_args: list[str],
                 multiboot_val = actual_multiboot
         elif boot_mode_name in ['SD0', 'SD1', 'eMMC1']:
             # For ZynqMP, only boot.bin is supported (multiboot='none')
-            actual_multiboot = get_sd_contents(boot_file, kernel_file, machine_path, multiboot=multiboot_val)
+            sector_size = None
+            if boot_drive and 'logical_block_size' in boot_drive:
+                sector_size = int(boot_drive['logical_block_size'])
+            actual_multiboot = get_sd_contents(boot_file, kernel_file, machine_path, multiboot=multiboot_val, sector_size=sector_size)
             if actual_multiboot == -1:
                 sys.exit(1)
             if actual_multiboot != multiboot_val:
@@ -1421,6 +1520,7 @@ def configure_versal(known_args: dict[str, str | None], unknown_args: list[str],
     boot_file = None
     boot_file2 = None
     
+    boot_drive = None  # Store the drive object to access properties like logical_block_size
     if boot_mode_name == 'QSPI':
         # QSPI boot uses MTD device
         # QSPI: index 0 alone = single flash, index 0+1 = split/striped flash
@@ -1562,7 +1662,10 @@ def configure_versal(known_args: dict[str, str | None], unknown_args: list[str],
                 multiboot_val = actual_multiboot
         elif boot_mode_name in ['SD0', 'SD1', 'eMMC1']:
             # For Versal, only boot.pdi is supported (multiboot='none')
-            actual_multiboot = get_sd_contents(boot_file, kernel_file, machine_path, multiboot=multiboot_val)
+            sector_size = None
+            if boot_drive and 'logical_block_size' in boot_drive:
+                sector_size = int(boot_drive['logical_block_size'])
+            actual_multiboot = get_sd_contents(boot_file, kernel_file, machine_path, multiboot=multiboot_val, sector_size=sector_size)
             if actual_multiboot == -1:
                 sys.exit(1)
             if actual_multiboot != multiboot_val:
@@ -1657,6 +1760,328 @@ def configure_versal(known_args: dict[str, str | None], unknown_args: list[str],
         # PSM partitions were extracted from boot.pdi but no -plm-args provided
         # Create QEMU_PMU_ARGS with just the extracted PSM partitions
         QEMU_PLM_ARGS = plm_args.split()
+
+def configure_versal2ve2vm(known_args: dict[str, str | None], unknown_args: list[str], drives: dict[str, list[dict[str, str]]], machine_path: str) -> None:
+    """Configure Versal Gen 2 (VE/VM) boot settings and extract boot files.
+    
+    Configures the Versal Gen 2 (VE/VM) boot process by:
+    1. Selecting the appropriate boot file based on boot mode (QSPI, SD0, SD1, or eMMC1)
+    2. Extracting and verifying boot.bin (pdi) from the boot device
+    3. Parsing boot.bin (pdi) to extract individual partition files
+    4. Generating QEMU loader arguments for each partition
+    5. Configuring Versal Gen 2 (VE/VM)-specific registers
+    
+    Sets the global APU_ARGS variable with QEMU command arguments.
+    Sets the global PLM_ARGS variable with QEMU microblaze command arguments.
+    Exits on error if boot file cannot be found or processed.
+    
+    Args:
+        known_args: Dictionary of known arguments (boot_arch, boot_mode, kernel, dtb, etc.)
+        unknown_args: List of unknown arguments to pass through to QEMU
+        drives: Dictionary of parsed drive configurations by interface type
+        machine_path: Path to machine working directory for extracted files
+    """
+    import os
+    
+    # Get boot mode description
+    boot_mode_name = get_boot_mode_name(known_args['boot_arch'], known_args.get('boot_mode'))
+    
+    # Select boot file based on boot mode
+    boot_file = None
+    boot_file2 = None
+    
+    boot_drive = None  # Store the drive object to access properties like logical_block_size
+    if boot_mode_name == 'QSPI':
+        # QSPI boot uses MTD device
+        # QSPI: index 0 alone = single flash, index 0+1 = split/striped flash
+        if 'mtd' in drives and len(drives['mtd']) > 0:
+            # Find MTD drive with index 0, and 1
+            mtd0_drive = None
+            mtd1_drive = None
+            for drive in drives['mtd']:
+                if drive.get('index') == '0':
+                    mtd0_drive = drive
+                elif drive.get('index') == '1':
+                    mtd1_drive = drive
+            
+            # Determine boot file based on QSPI
+            if mtd0_drive:
+                boot_file = mtd0_drive.get('file')
+                # Check for split QSPI flash (index 0 + 1)
+                if mtd1_drive:
+                    boot_file2 = mtd1_drive.get('file')
+                    print(f"Using MTD device with index 0 for QSPI (lower) boot: {boot_file}")
+                    print(f"Using MTD device with index 1 for QSPI (upper) boot: {boot_file2}")
+                else:
+                    # Single QSPI flash (only index 0)
+                    print(f"Using MTD device with index 0 for QSPI boot: {boot_file}")
+            else:
+                # Fallback to first MTD device if no index specified
+                boot_file = drives['mtd'][0].get('file')
+                print(f"Using first MTD device for QSPI boot: {boot_file}")
+        else:
+            print("Error: QSPI boot mode selected but no MTD device found", file=sys.stderr)
+            sys.exit(1)
+    
+    elif boot_mode_name == 'SD0':
+        # SD0 boot uses SD device with index 0
+        if 'sd' in drives and len(drives['sd']) > 0:
+            # Find the drive with index 0
+            sd0_drive = None
+            for drive in drives['sd']:
+                if drive.get('index') == '0':
+                    sd0_drive = drive
+                    break
+            
+            if sd0_drive:
+                boot_file = sd0_drive.get('file')
+                print(f"Using SD device with index 0 for SD0 boot: {boot_file}")
+            else:
+                # Fallback to first SD device if no index specified
+                boot_file = drives['sd'][0].get('file')
+                print(f"Using first SD device for SD0 boot: {boot_file}")
+        else:
+            print("Error: SD0 boot mode selected but no SD device found", file=sys.stderr)
+            sys.exit(1)
+    
+    elif boot_mode_name == 'SD1':
+        # SD1 boot uses SD device with index 1
+        if 'sd' in drives and len(drives['sd']) > 0:
+            # Find the drive with index 1
+            sd1_drive = None
+            for drive in drives['sd']:
+                if drive.get('index') == '1':
+                    sd1_drive = drive
+                    break
+            
+            if sd1_drive:
+                boot_file = sd1_drive.get('file')
+                print(f"Using SD device with index 1 for SD1 boot: {boot_file}")
+            else:
+                print("Error: SD1 boot mode selected but no SD device with index 1 found", file=sys.stderr)
+                sys.exit(1)
+        else:
+            print("Error: SD1 boot mode selected but no SD device found", file=sys.stderr)
+            sys.exit(1)
+    
+    elif boot_mode_name == 'eMMC1':
+        # eMMC1 boot uses SD device with index 3
+        if 'sd' in drives and len(drives['sd']) > 0:
+            # Find the drive with index 3
+            emmc_drive = None
+            for drive in drives['sd']:
+                if drive.get('index') == '3':
+                    emmc_drive = drive
+                    break
+            
+            if emmc_drive:
+                boot_file = emmc_drive.get('file')
+                print(f"Using SD device with index 3 for eMMC1 boot: {boot_file}")
+            else:
+                print("Error: eMMC1 boot mode selected but no SD device with index 3 found", file=sys.stderr)
+                sys.exit(1)
+        else:
+            print("Error: eMMC1 boot mode selected but no SD device found", file=sys.stderr)
+            sys.exit(1)
+    
+    elif boot_mode_name == 'OSPI':
+        # OSPI boot uses MTD device with index 0
+        if 'mtd' in drives and len(drives['mtd']) > 0:
+            # Find MTD drive with index 0
+            ospi_drive = None
+            for drive in drives['mtd']:
+                if drive.get('index') == '0':
+                    ospi_drive = drive
+                    break
+            
+            if ospi_drive:
+                boot_file = ospi_drive.get('file')
+                print(f"Using MTD device with index 0 for OSPI boot: {boot_file}")
+            else:
+                print("Error: OSPI boot mode selected but no MTD device with index 0 found", file=sys.stderr)
+                sys.exit(1)
+        else:
+            print("Error: OSPI boot mode selected but no MTD device found", file=sys.stderr)
+            sys.exit(1)
+    
+    elif boot_mode_name == 'UFS':
+        # UFS boot uses SCSI device with bus=scsi.0, channel=0, scsi-id=0, and lowest lun
+        if 'scsi' in drives and len(drives['scsi']) > 0:
+            # Find SCSI drive with bus=scsi.0, channel=0, scsi-id=0 and lowest lun
+            ufs_candidates = []
+            for drive in drives['scsi']:
+                # Check if this drive matches the UFS criteria
+                # Looking for bus=scsi.0, channel=0, scsi-id=0
+                # Note: drive dict may have these from -device specification
+                bus = drive.get('bus', '')
+                channel = drive.get('channel', '0')
+                scsi_id = drive.get('scsi-id', '0')
+                lun = drive.get('lun', '0')
+                
+                # Match bus=scsi.0, channel=0, scsi-id=0 (any lun)
+                if bus == 'scsi.0' and channel == '0' and scsi_id == '0':
+                    try:
+                        lun_num = int(lun)
+                        ufs_candidates.append((lun_num, drive))
+                    except ValueError:
+                        # If lun is not a valid integer, skip this drive
+                        pass
+            
+            if ufs_candidates:
+                # Sort by lun number and pick the lowest
+                ufs_candidates.sort(key=lambda x: x[0])
+                lowest_lun, ufs_drive = ufs_candidates[0]
+                boot_file = ufs_drive.get('file')
+                boot_drive = ufs_drive
+                print(f"Using SCSI device (bus=scsi.0, channel=0, scsi-id=0, lun={lowest_lun}) for UFS boot: {boot_file}")
+            else:
+                # If no exact match, try to find first SCSI drive as fallback
+                if len(drives['scsi']) > 0:
+                    boot_file = drives['scsi'][0].get('file')
+                    print(f"Using first SCSI device for UFS boot: {boot_file}")
+                else:
+                    print("Error: UFS boot mode selected but no matching SCSI device found", file=sys.stderr)
+                    print("Expected: SCSI device with bus=scsi.0, channel=0, scsi-id=0", file=sys.stderr)
+                    sys.exit(1)
+        else:
+            print("Error: UFS boot mode selected but no SCSI device found", file=sys.stderr)
+            sys.exit(1)
+    
+    # Verify boot file contents if kernel is specified
+    kernel_file = known_args.get('kernel')
+    if not boot_file:
+        boot_file = kernel_file
+
+    if not boot_file:
+        print(f"Error: unable to find a valid boot file")
+        sys.exit(1)
+    else:
+        # Get user-specified multiboot value (default to 0)
+        user_multiboot = known_args.get('boot_multiboot')
+        multiboot_val = 0
+        if user_multiboot is not None:
+            try:
+                multiboot_val = int(user_multiboot, 0)  # Support hex and decimal
+            except ValueError:
+                print(f"Warning: Invalid multiboot value '{user_multiboot}', using 0", file=sys.stderr)
+                multiboot_val = 0
+        
+        if boot_mode_name in ['QSPI', 'OSPI']:
+            # Pass boot architecture for magic verification
+            actual_multiboot = get_mtd_contents(boot_file, kernel_file, known_args['boot_arch'], machine_path, multiboot=multiboot_val, loader=Versal2VE2VMBootImageLoader, mtd_file2=boot_file2)
+            if actual_multiboot == -1:
+                sys.exit(1)
+            if actual_multiboot != multiboot_val:
+                multiboot_val = actual_multiboot
+        elif boot_mode_name in ['SD0', 'SD1', 'eMMC1', 'UFS']:
+            # For Versal Gen 2, only boot.pdi is supported (multiboot='none')
+            # UFS uses the same extraction method as SD/eMMC devices
+            sector_size = None
+            if boot_drive and 'logical_block_size' in boot_drive:
+                sector_size = int(boot_drive['logical_block_size'])
+            actual_multiboot = get_sd_contents(boot_file, kernel_file, machine_path, multiboot=multiboot_val, sector_size=sector_size)
+            if actual_multiboot == -1:
+                sys.exit(1)
+            if actual_multiboot != multiboot_val:
+                multiboot_val = actual_multiboot
+
+    apu_args = ""
+    plm_args = ""
+    
+    if known_args.get('boot_mode'):
+        apu_args += f" -boot mode={known_args.get('boot_mode')}"
+    
+    # Set multiboot register if multiboot value is specified
+    if multiboot_val != 0:
+        # PMC_MULTI_BOOT register
+        apu_args += f" -device loader,addr=0xf1110004,data={hex(multiboot_val)},data-len=4"
+        # Magic value for u-boot to think we came from the image selector (0x1D in bits 31:24)
+        apu_args += " -device loader,addr=0xf1110060,data=0x1d000000,data-len=4"
+
+    # Extract boot.pdi into individual partition files
+    boot_pdi_path = os.path.join(machine_path, 'boot.bin')
+    if os.path.exists(boot_pdi_path):
+        try:
+            # Track which CPU numbers have been enabled (0-5)
+            enabled_cpu_nums = set()
+            
+            # Map destination CPU to QEMU cpu-num value
+            from amd_boot_image_loader.versal_2ve_2vm import Versal2VE2VMPartitionHeader
+            cpu_num_map = {
+                Versal2VE2VMPartitionHeader.DestinationCpu.A78_0: 0,
+                Versal2VE2VMPartitionHeader.DestinationCpu.A78_1: 1,
+                Versal2VE2VMPartitionHeader.DestinationCpu.A78_2: 2,
+                Versal2VE2VMPartitionHeader.DestinationCpu.A78_3: 3,
+                Versal2VE2VMPartitionHeader.DestinationCpu.R52_0: 4,
+                Versal2VE2VMPartitionHeader.DestinationCpu.R52_1: 5,
+            }
+            
+            with Versal2VE2VMBootImageLoader(boot_pdi_path, 0) as loader:
+                loader.parse()
+                
+                # Extract boot header
+                bh_filename = os.path.join(machine_path, 'boot_bh.bin')
+                loader.dump_boot_header(bh_filename)
+                print(f"Extracted boot header: {bh_filename}")
+                plm_args += f" -device loader,file={bh_filename},addr=0xf201eec0,force-raw=on"
+                
+                # Extract Hash Block 0
+                hb0_filename = os.path.join(machine_path, 'HashBlock0.bin')
+                loader.dump_hash_block_0(hb0_filename)
+                print(f"Extracted hash block 0: {hb0_filename}")
+                plm_args += f" -device loader,file={hb0_filename},addr=0xf201ecc0,force-raw=on"
+                
+                # Extract PMC CDO
+                pmc_cdo_filename = os.path.join(machine_path, 'pmc_cdo.bin')
+                loader.dump_pmc_cdo(pmc_cdo_filename)
+                print(f"Extracted PMC CDO: {pmc_cdo_filename}")
+                pmc_cdo_load_addr = loader.boot_header.pmc_data_load_address
+                plm_args += f" -device loader,file={pmc_cdo_filename},addr=0x{pmc_cdo_load_addr:08x},force-raw=on"
+
+                # Extract PLM (image 0, partition 0 from pmc_subsys)
+                image_header, partition_headers = loader.image[0]
+                # Extract the PLM partition
+                plm_filename = os.path.join(machine_path, 'plm.bin')
+                loader.extract(0, 0, plm_filename)
+                print(f"Extracted PLM: {plm_filename}")
+                
+                # Get PLM load address
+                partition_header = partition_headers[0]
+                load_addr = partition_header.destination_load_address_lo
+                plm_args += f" -device loader,file={plm_filename},addr=0x{load_addr:08x},force-raw=on,cpu-num=1"
+                
+        
+        except Exception as e:
+            print(f"Error: Could not extract PLM files from boot.pdi: {e}", file=sys.stderr)
+            sys.exit(1)
+
+    # Magic values
+    plm_args += " -device loader,addr=0xf0000000,data=0xba020004,data-len=4"
+    plm_args += " -device loader,addr=0xf0000004,data=0xb800fffc,data-len=4"
+    # PPU_RST_MODE: 0 Microblaze starts executing
+    plm_args += " -device loader,addr=0xf1110624,data=0x0,data-len=4"
+    # PPU_RST: 1 Release from reset
+    plm_args += " -device loader,addr=0xf1110620,data=0x1,data-len=4"
+
+    global QEMU_APU_ARGS, QEMU_PLM_ARGS, QEMU_ASU_ARGS
+    QEMU_APU_ARGS = unknown_args + [ "-hw-dtb", known_args.get('dtb') ] + apu_args.split()
+    
+    # For Versal Gen 2, PSM replaces PMU - handle PLM arguments if provided
+    if known_args.get('plm_args'):
+        QEMU_PLM_ARGS = [ "-hw-dtb", known_args.get('plm_hw_dtb') ]
+        QEMU_PLM_ARGS += known_args.get('plm_unknown')
+        # Append any PSM partitions extracted from boot.pdi
+        if plm_args:
+            QEMU_PLM_ARGS += plm_args.split()
+    elif plm_args:
+        # PSM partitions were extracted from boot.pdi but no -plm-args provided
+        # Create QEMU_PLM_ARGS with just the extracted PSM partitions
+        QEMU_PLM_ARGS = plm_args.split()
+    
+    # Handle ASU arguments if provided
+    if known_args.get('asu_args'):
+        QEMU_ASU_ARGS = [ "-hw-dtb", known_args.get('asu_hw_dtb') ]
+        QEMU_ASU_ARGS += known_args.get('asu_unknown')
 
 def main() -> None:
     """Main entry point for the AMD FPGA multiarch wrapper.
@@ -1765,21 +2190,29 @@ def main() -> None:
         configure_zynqmp(known_args, unknown_args, drives, machine_path)
     elif boot_arch == 'versal':
         configure_versal(known_args, unknown_args, drives, machine_path)
+    elif boot_arch == 'versal2ve2vm':
+        configure_versal2ve2vm(known_args, unknown_args, drives, machine_path)
     
     if not QEMU_APU_ARGS:
         print(f"ERROR: Nothing to do!", file=sys.stderr)
         sys.exit(1)
 
     mb_cmd_list = []
+    mb_type = ""
     rv_cmd_list = []
+    rv_type = ""
 
     if QEMU_PMU_ARGS and boot_arch == 'zynqmp':
         mb_cmd_list = ['qemu-system-microblazeel'] + QEMU_PMU_ARGS + ['-machine-path', machine_path]
         print(f"\nPMU instance cmd: {' '.join(mb_cmd_list)}\n")
 
-    elif QEMU_PLM_ARGS and boot_arch == 'versal':
+    elif QEMU_PLM_ARGS and boot_arch in ['versal', 'versal2ve2vm']:
         mb_cmd_list = ['qemu-system-microblazeel'] + QEMU_PLM_ARGS + ['-machine-path', machine_path]
         print(f"\nPLM instance cmd: {' '.join(mb_cmd_list)}\n")
+
+    if QEMU_ASU_ARGS and boot_arch == 'versal2ve2vm':
+        rv_cmd_list = ['qemu-system-riscv32'] + QEMU_ASU_ARGS + ['-machine-path', machine_path]
+        print(f"\nASU instance cmd: {' '.join(rv_cmd_list)}\n")
 
     # qemu-system-aarch64 is valid for both Zynq (32-bit) and the 64-bit SoCs
     # Build command as list to avoid shell injection vulnerabilities
@@ -1787,10 +2220,14 @@ def main() -> None:
     print(f"\nAPU instance cmd: {' '.join(apu_cmd_list)}\n")
 
     process_mb = None
+    process_rv = None
     process_apu = None
 
     if mb_cmd_list:
         process_mb = subprocess.Popen(mb_cmd_list, stderr=subprocess.PIPE)
+
+    if rv_cmd_list:
+        process_rv = subprocess.Popen(rv_cmd_list, stderr=subprocess.PIPE)
 
     apu_rc = 0
     if apu_cmd_list:
@@ -1813,6 +2250,15 @@ def main() -> None:
                 error_msg += f"\nQEMU {mb_cmd_list[0]} instance failed ({mb_rc}):\n{process_mb.stderr.read().decode()}"
     except (subprocess.TimeoutExpired, KeyboardInterrupt):
         process_mb.kill()
+    
+    try:
+        if rv_cmd_list and process_rv != None:
+            rv_rc = process_rv.poll()
+            if rv_rc:
+                rc = rv_rc
+                f"\nQEMU {rv_cmd_list[0]} instance failed ({rv_rc}):\n{process_rv.stderr.read().decode()}"
+    except (subprocess.TimeoutExpired, KeyboardInterrupt):
+        process_rv.kill()
 
     if apu_rc != 0:
         print(error_msg)
