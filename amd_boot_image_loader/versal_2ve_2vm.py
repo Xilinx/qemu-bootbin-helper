@@ -534,7 +534,12 @@ class Versal2VE2VMBootHeader(BootHeader):
         data.extend(bytes(56))
         
         # PLM Reserved (0x2D0-0x333, 100 bytes)
-        data.extend(bytes(100))
+        # Bootgen writes meta_header_offset at the first 4 bytes (0x2D0-0x2D3)
+        # This appears at file offset 0x2C0 in the _bh.bin file
+        plm_reserved = bytearray(100)
+        if self.meta_header_offset is not None:
+            plm_reserved[0:4] = struct.pack('<I', self.meta_header_offset)
+        data.extend(bytes(plm_reserved))
         
         # Register Init (0x334-0xB33, 2048 bytes)
         if self.register_init:
@@ -1455,6 +1460,31 @@ class Versal2VE2VMBootImageLoader(BootImageLoader):
         self.image_header_table = Versal2VE2VMImageHeaderTable()
         self.image = []  # List of tuples (image_header, [partition_headers])
 
+    @property
+    def image_headers(self):
+        """Property that provides image_headers with partition_headers attribute.
+        
+        This provides compatibility with code that expects image_headers to be a list
+        where each item has a partition_headers attribute.
+        
+        Returns:
+            List of image header wrappers with partition_headers attribute.
+        """
+        class ImageHeaderWrapper:
+            """Wrapper to add partition_headers attribute to image headers."""
+            def __init__(self, image_header, partition_headers):
+                # Copy all attributes from the original image header
+                for attr in dir(image_header):
+                    if not attr.startswith('_'):
+                        try:
+                            setattr(self, attr, getattr(image_header, attr))
+                        except AttributeError:
+                            pass
+                # Add the partition_headers attribute
+                self.partition_headers = partition_headers
+        
+        return [ImageHeaderWrapper(img_hdr, part_hdrs) for img_hdr, part_hdrs in self.image]
+
     def verify_magic(self) -> bool:
         """Verify the magic bytes at offset 0x14.
         
@@ -2073,19 +2103,184 @@ class Versal2VE2VMBootImageLoader(BootImageLoader):
         """Return the length for PLM partition, or default_length otherwise.
         
         For Versal Gen 2 (VE/VM), the PLM (Platform Loader and Manager) partition length
-        is stored in the boot header's total_plm_length field.
+        is stored in the boot header. We use total_plm_length (with auth overhead) which
+        will be stripped down during extraction with hash removal.
         
         Args:
             data_byte_offset: The data offset of the current partition.
             default_length: The default length from the partition header.
         
         Returns:
-            The PLM length if this is the PLM partition, otherwise default_length.
+            The total PLM length if this is the PLM partition, otherwise default_length.
         """
-        if (self.boot_header.plm_source_offset is not None and 
-            data_byte_offset == self.boot_header.plm_source_offset):
-            return self.boot_header.total_plm_length
+        # Check if this matches PLM source offset from boot header
+        # Note: Partition header has wrong offset (0x1140) but boot header has correct offset (0x1280)
+        # So we check against plm_source_offset
+        if self.boot_header.plm_source_offset is not None:
+            # For the first partition of pmc_subsys image, use total_plm_length
+            if len(self.image) > 0:
+                img_header, part_headers = self.image[0]
+                if img_header.image_name.replace('\x00', '') == 'pmc_subsys' and len(part_headers) > 0:
+                    # This is the pmc_subsys partition - use total_plm_length
+                    return self.boot_header.total_plm_length
         return default_length
+
+    def _get_hash_size(self, auth_header: int) -> int:
+        """Get hash size in bytes based on authentication header.
+        
+        Args:
+            auth_header: The authentication header value.
+        
+        Returns:
+            Hash size in bytes (32 for SHA2/SHA256, 48 for SHA3/SHA384, 0 for none).
+        """
+        hash_type = (auth_header & 0xF0) >> 4
+        if hash_type == 0:
+            return 32  # SHA2_LENGTH_BYTES (SHA256)
+        elif hash_type == 1:
+            return 48  # SHA3_LENGTH_BYTES (SHA384)
+        return 0
+
+    def _get_chunk_size(self, partition_name: str, is_bootloader: bool) -> int:
+        """Get secure chunk size for partition.
+        
+        Args:
+            partition_name: Name of the partition.
+            is_bootloader: Whether this is a bootloader partition (PLM/PMC_CDO).
+        
+        Returns:
+            Chunk size in bytes (16KB for bootloader, 32KB for others).
+        """
+        # Check if this is PLM or PMC_CDO
+        if partition_name in ['pmc_subsys', 'plm', 'pmc_cdo'] or is_bootloader:
+            return 0x4000  # SECURE_16K_CHUNK = 16KB
+        return 0x8000  # SECURE_32K_CHUNK = 32KB
+
+    def _write_partition_with_hash_removal(self, output_fd, length: int, 
+                                           auth_header: int, partition_name: str = '',
+                                           is_bootloader: bool = False) -> None:
+        """Write partition data with authentication hash removal.
+        
+        This method matches bootgen's DumpPlainPartition behavior by removing
+        authentication/integrity hashes embedded in chunks (except the last chunk).
+        
+        Args:
+            output_fd: Output file descriptor to write to.
+            length: Total length of partition data to read.
+            auth_header: Authentication header value.
+            partition_name: Name of the partition.
+            is_bootloader: Whether this is a bootloader partition.
+        """
+        # Get hash size from auth_header (bits 4-7)
+        # Hash is present if hash_size > 0, regardless of authentication type
+        hash_size = self._get_hash_size(auth_header)
+        
+        # If no hash, just write normally
+        if hash_size == 0:
+            bytes_remaining = length
+            chunk_size = 4096
+            while bytes_remaining > 0:
+                read_size = min(chunk_size, bytes_remaining)
+                chunk = self.image_fd.read(read_size)
+                output_fd.write(chunk)
+                bytes_remaining -= read_size
+            return
+        
+        # Hash present - need to remove hashes from chunks
+        secure_chunk_size = self._get_chunk_size(partition_name, is_bootloader)
+        
+        bytes_remaining = length
+        while bytes_remaining > 0:
+            current_chunk_size = min(secure_chunk_size, bytes_remaining)
+            chunk_data = self.image_fd.read(current_chunk_size)
+            
+            # Check if this is the last chunk by seeing if more bytes remain after this one
+            # This matches bootgen's logic: "if (i + chunksize < inputSize)"
+            is_last_chunk = (current_chunk_size >= bytes_remaining)
+            
+            if not is_last_chunk:
+                # Not last chunk - remove hash from the end
+                bytes_to_write = current_chunk_size - hash_size
+                output_fd.write(chunk_data[:bytes_to_write])
+            else:
+                # Last chunk - write all data
+                output_fd.write(chunk_data)
+            
+            bytes_remaining -= current_chunk_size
+
+    def extract(self, image_index: int, partition_index: int = 0, filename: Optional[str] = None) -> bool:
+        """Extract a partition from the boot image with authentication-aware hash removal.
+        
+        This overrides the base class to implement bootgen-compatible extraction
+        that removes authentication hashes from chunks.
+        
+        Args:
+            image_index: The image index to extract from.
+            partition_index: The partition index within the image to extract (default: 0).
+            filename: Optional filename to write the extracted partition to.
+        
+        Returns:
+            True if the extraction was successful, False otherwise.
+        """
+        if not self.image_fd:
+            raise RuntimeError("No image data loaded. Call open() first.")
+        
+        if image_index < 0 or image_index >= len(self.image):
+            raise IndexError(f"Image index {image_index} out of range (0-{len(self.image) - 1})")
+        
+        image_header, partition_headers = self.image[image_index]
+        
+        if partition_index < 0 or partition_index >= len(partition_headers):
+            raise IndexError(f"Partition index {partition_index} out of range (0-{len(partition_headers) - 1})")
+        
+        partition_header = partition_headers[partition_index]
+        
+        # Determine output filename
+        output_filename = filename if filename else image_header.image_name
+        if not output_filename:
+            raise ValueError("No filename provided and image has no image name")
+        output_filename = output_filename.replace('\x00', '')
+        
+        # For sub-partitions (partition_index > 0), append the partition index to the filename
+        if partition_index > 0 and not filename:
+            if '.' in output_filename:
+                name, ext = output_filename.rsplit('.', 1)
+                output_filename = f"{name}.{partition_index}.{ext}"
+            else:
+                output_filename = f"{output_filename}.{partition_index}"
+        
+        # Get byte offset and length
+        data_byte_offset = partition_header.get_data_offset_bytes()
+        data_length = partition_header.get_unencrypted_partition_length_bytes()
+        
+        # Determine partition name and if it's bootloader (PLM)
+        partition_name = image_header.image_name.replace('\x00', '')
+        is_plm = (image_index == 0 and partition_index == 0 and partition_name == 'pmc_subsys')
+        
+        # For PLM partition, use boot header's total_plm_length instead of partition header length
+        if is_plm and self.boot_header.total_plm_length is not None:
+            data_length = self.boot_header.total_plm_length
+            # Also use the boot header's source offset
+            data_byte_offset = self.boot_header.plm_source_offset
+        
+        # Get authentication header
+        auth_header = 0
+        # For PLM, use boot header's auth_header_1; for other partitions, use partition header
+        if is_plm:
+            auth_header = self.boot_header.auth_header_1 if self.boot_header.auth_header_1 is not None else 0
+        elif partition_header.auth_header is not None and partition_header.auth_header != 0:
+            auth_header = partition_header.auth_header
+        elif self.boot_header.auth_header_1 is not None:
+            auth_header = self.boot_header.auth_header_1
+        
+        # Seek and extract with hash removal
+        self._safe_seek(self.image_path_offset + data_byte_offset, data_length)
+        
+        with open(output_filename, 'wb') as output_fd:
+            self._write_partition_with_hash_removal(output_fd, data_length, auth_header, 
+                                                    partition_name, is_plm)
+        
+        return True
 
     def dump_boot_header(self, filename: Optional[str] = None) -> bool:
         """Dump the boot header to a binary file (boot_bh.bin).
@@ -2189,7 +2384,7 @@ class Versal2VE2VMBootImageLoader(BootImageLoader):
         
         The PMC CDO (Configuration Data Object) is located immediately after
         the PLM data in the boot image. This method extracts the PMC CDO data
-        based on the boot header fields.
+        based on the boot header fields, with authentication-aware hash removal.
         
         The PMC CDO is located at:
             offset = plm_source_offset + plm_length
@@ -2222,20 +2417,18 @@ class Versal2VE2VMBootImageLoader(BootImageLoader):
             filename = "pmc_cdo.bin"
         
         # Calculate offset: PMC CDO is right after PLM data
-        pmc_cdo_offset = self.boot_header.plm_source_offset + self.boot_header.plm_length
+        pmc_cdo_offset = self.boot_header.plm_source_offset + self.boot_header.total_plm_length
         pmc_cdo_length = self.boot_header.total_pmc_cdo_length
+        
+        # Get authentication header from boot header
+        auth_header = self.boot_header.auth_header_1 if self.boot_header.auth_header_1 is not None else 0
         
         # Seek to the PMC CDO location
         self._safe_seek(self.image_path_offset + pmc_cdo_offset, pmc_cdo_length)
         
-        # Read and write in chunks
-        chunk_size = 4096
-        bytes_remaining = pmc_cdo_length
+        # Write with authentication-aware hash removal
         with open(filename, 'wb') as output_fd:
-            while bytes_remaining > 0:
-                read_size = min(chunk_size, bytes_remaining)
-                chunk = self.image_fd.read(read_size)
-                output_fd.write(chunk)
-                bytes_remaining -= read_size
+            self._write_partition_with_hash_removal(output_fd, pmc_cdo_length, auth_header,
+                                                    'pmc_cdo', is_bootloader=True)
         
         return True
