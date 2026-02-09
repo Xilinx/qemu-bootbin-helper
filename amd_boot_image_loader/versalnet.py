@@ -1274,6 +1274,31 @@ class VersalNetBootImageLoader(BootImageLoader):
         self.image_header_table = VersalNetImageHeaderTable()
         self.image = []  # List of tuples (image_header, [partition_headers])
 
+    @property
+    def image_headers(self):
+        """Property that provides image_headers with partition_headers attribute.
+        
+        This provides compatibility with code that expects image_headers to be a list
+        where each item has a partition_headers attribute.
+        
+        Returns:
+            List of image header wrappers with partition_headers attribute.
+        """
+        class ImageHeaderWrapper:
+            """Wrapper to add partition_headers attribute to image headers."""
+            def __init__(self, image_header, partition_headers):
+                # Copy all attributes from the original image header
+                for attr in dir(image_header):
+                    if not attr.startswith('_'):
+                        try:
+                            setattr(self, attr, getattr(image_header, attr))
+                        except AttributeError:
+                            pass
+                # Add the partition_headers attribute
+                self.partition_headers = partition_headers
+        
+        return [ImageHeaderWrapper(img_hdr, part_hdrs) for img_hdr, part_hdrs in self.image]
+
     def verify_magic(self) -> bool:
         """Verify the magic bytes at offset 0x14.
         
