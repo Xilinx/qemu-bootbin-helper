@@ -1981,7 +1981,7 @@ class VersalBootImageLoader(BootImageLoader):
         while offset < optional_data_size_bytes:
             opt_data_header = self.image_fd.read(4)
             if len(opt_data_header) != 4:
-                printf("Warning: Optional Data Header read error, unable to read 4 bytes.")
+                print("Warning: Optional Data Header read error, unable to read 4 bytes.")
                 break
             offset += 4
 
