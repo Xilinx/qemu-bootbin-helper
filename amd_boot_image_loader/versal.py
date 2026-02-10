@@ -1959,7 +1959,7 @@ class VersalBootImageLoader(BootImageLoader):
         # Calculate the starting offset of optional data
         # It's located right after the IHT
         iht_offset = self.boot_header.meta_header_offset
-        optional_data_offset = iht_offset + VersalImageHeaderTable.IMAGE_HEADER_TABLE_SIZE
+        optional_data_offset = iht_offset + type(self.image_header_table).IMAGE_HEADER_TABLE_SIZE
         optional_data_size_bytes = self.image_header_table.optional_data_length * 4
         
         # Seek to optional data

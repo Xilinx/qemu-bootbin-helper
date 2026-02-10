@@ -13,82 +13,12 @@ from typing import Optional, List, Tuple
 from enum import IntEnum
 import struct
 from .loader import (
-    BootImageLoader,
     BootHeader,
     ImageHeaderTable,
     ImageHeader,
-    ImageHeaderWrapper,
     PartitionHeader,
 )
-
-
-class Versal2VE2VMOptionalData:
-    """Represents an optional data entry in the Versal Gen 2 (VE/VM) PDI.
-    
-    Optional data is located immediately after the Image Header Table (IHT).
-    Each entry contains metadata such as PLM build configuration, version info, etc.
-    
-    Reference: https://docs.amd.com/r/en-US/ug1283-bootgen-user-guide/Optional-Data
-    """
-    
-    class DataID(IntEnum):
-        """Optional data ID types."""
-        NONE = 0  # None, can be used for padding
-        PLM_BUILD_TIME_CONFIG = 1  # PLM Build Time configuration metadata
-        VERSION_INFO = 2  # Data structure version information for In-Place PLM Update
-        RESERVED = 4  # Reserved
-    
-    def __init__(self):
-        """Initialize the optional data entry."""
-        self.data_id: Optional[int] = None  # The data ID (2 bytes)
-        self.size_words: Optional[int] = None  # Total size in words (2 bytes)
-        self.data: Optional[bytes] = None  # Actual data
-        self.checksum: Optional[int] = None  # Checksum (last word)
-    
-    def get_data_id_name(self) -> str:
-        """Get the name of the data ID type.
-        
-        Returns:
-            A string describing the data ID type.
-        """
-        if self.data_id is None:
-            return "UNKNOWN"
-        
-        # DataID values > 0x20 are user-defined
-        if self.data_id > 0x20:
-            return f"USER_{self.data_id:02X}"
-        
-        try:
-            return Versal2VE2VMOptionalData.DataID(self.data_id).name
-        except ValueError:
-            return f"UNKNOWN_{self.data_id:02X}"
-    
-    def verify_checksum(self) -> bool:
-        """Verify the checksum for this optional data entry.
-        
-        The checksum is the inverted sum (one's complement) of all previous 
-        words in the data structure.
-        
-        Returns:
-            True if checksum is valid, False otherwise.
-        """
-        if self.checksum is None or self.data_id is None or self.size_words is None:
-            return False
-        
-        # Start with ID and size (packed as a single 32-bit word)
-        words = [(self.data_id & 0xFFFF) | ((self.size_words & 0xFFFF) << 16)]
-        
-        # Add data words (excluding the checksum itself)
-        if self.data:
-            for i in range(0, len(self.data), 4):
-                if i + 4 <= len(self.data):
-                    word = struct.unpack('<I', self.data[i:i+4])[0]
-                    words.append(word)
-        
-        # Calculate checksum: sum all words and invert (one's complement)
-        computed = (~sum(words)) & 0xFFFFFFFF
-        
-        return computed == self.checksum
+from .versal import VersalBootImageLoader
 
 
 class Versal2VE2VMBootHeader(BootHeader):
@@ -1515,7 +1445,7 @@ class Versal2VE2VMPartitionHeader(PartitionHeader):
         return self.compute_checksum() == self.header_checksum
 
 
-class Versal2VE2VMBootImageLoader(BootImageLoader):
+class Versal2VE2VMBootImageLoader(VersalBootImageLoader):
     """Versal Gen 2 (VE/VM)-specific boot image loader implementation."""
 
     def __init__(self, image_path=None, image_path_offset=0):
@@ -1528,48 +1458,6 @@ class Versal2VE2VMBootImageLoader(BootImageLoader):
         super().__init__(image_path, image_path_offset)
         self.boot_header = Versal2VE2VMBootHeader()
         self.image_header_table = Versal2VE2VMImageHeaderTable()
-        self.image = []  # List of tuples (image_header, [partition_headers])
-        self.optional_data: List[Versal2VE2VMOptionalData] = []  # List of optional data entries
-
-    @property
-    def image_headers(self):
-        """Property that provides image_headers with partition_headers attribute.
-        
-        This provides compatibility with code that expects image_headers to be a list
-        where each item has a partition_headers attribute.
-        
-        Returns:
-            List of image header wrappers with partition_headers attribute.
-        """
-        return [ImageHeaderWrapper(img_hdr, part_hdrs) for img_hdr, part_hdrs in self.image]
-
-    def verify_magic(self) -> bool:
-        """Verify the magic bytes at offset 0x14.
-        
-        Checks for "XLNX" (0x584c4e58 in little endian) at offset 0x14.
-        
-        Returns:
-            True if the magic bytes are correct, False otherwise.
-        
-        Raises:
-            RuntimeError: If no image data is loaded.
-            ValueError: If image data is too small.
-        """
-        return self._verify_magic_at_offset(0x14)
-
-    def detect_width(self) -> bool:
-        """Detect the bus width at offset 0x10.
-        
-        Detects QSPI bus width at offset 0x10.
-        
-        Returns:
-            True if the width detection is successful, False otherwise.
-        
-        Raises:
-            RuntimeError: If no image data is loaded.
-            ValueError: If image data is too small.
-        """
-        return self._detect_width_at_offset(0x10)
 
     def parse(self):
         """Parse the Versal Gen 2 boot image (PDI).
@@ -2377,51 +2265,6 @@ class Versal2VE2VMBootImageLoader(BootImageLoader):
         
         return True
 
-    def dump_boot_header(self, filename: Optional[str] = None) -> bool:
-        """Dump the boot header to a binary file (boot_bh.bin).
-        
-        This method creates a boot header binary file that can be used by
-        the BootROM/PLM. The output format matches bootgen's dump format,
-        excluding the first 16 bytes (SMAP bus width detection words) as
-        these are not required by the BootROM/PLM.
-        
-        The output file contains the boot header from offset 0x10 to 0xF7F
-        (3952 bytes total), matching the Versal2VE2VMBootHeaderStructure minus
-        the smapWords field.
-        
-        Args:
-            filename: Optional filename to write the boot header to.
-                     If not provided, uses the input filename with "_bh.bin" suffix.
-        
-        Returns:
-            True if the dump was successful, False otherwise.
-        
-        Raises:
-            RuntimeError: If no image data has been parsed.
-        """
-        if self.boot_header is None:
-            raise RuntimeError("No boot header available. Call parse() first.")
-        
-        # Determine the output filename
-        if filename is None:
-            if self.image_path is not None:
-                # Remove extension and add _bh.bin suffix
-                base_name = str(self.image_path)
-                if '.' in base_name:
-                    base_name = base_name.rsplit('.', 1)[0]
-                filename = f"{base_name}_bh.bin"
-            else:
-                filename = "boot_bh.bin"
-        
-        # Get the boot header bytes (excluding SMAP bus width detection)
-        boot_header_data = self.boot_header.to_bytes(include_smap_width=False)
-        
-        # Write to file
-        with open(filename, 'wb') as output_fd:
-            output_fd.write(boot_header_data)
-        
-        return True
-
     def dump_hash_block_0(self, filename: Optional[str] = None) -> bool:
         """Dump Hash Block 0 to a binary file (HashBlock0.bin).
         
@@ -2527,127 +2370,4 @@ class Versal2VE2VMBootImageLoader(BootImageLoader):
                                                     'pmc_cdo', is_bootloader=True)
         
         return True
-    
-    def _parse_optional_data(self) -> None:
-        """Parse optional data entries from the PDI.
-        
-        Optional data is located immediately after the Image Header Table (IHT).
-        The size is specified in the IHT's optional_data_length field (in words).
-        
-        Raises:
-            RuntimeError: If no image data is loaded.
-            ValueError: If optional data parsing fails.
-        """
-        if not self.image_fd:
-            raise RuntimeError("No image data loaded. Call open() first.")
-        
-        if not self.image_header_table.optional_data_length:
-            return
-        
-        # Calculate the starting offset of optional data
-        # It's located right after the IHT
-        iht_offset = self.boot_header.meta_header_offset
-        optional_data_offset = iht_offset + Versal2VE2VMImageHeaderTable.IMAGE_HEADER_TABLE_SIZE
-        optional_data_size_bytes = self.image_header_table.optional_data_length * 4
-        
-        # Seek to optional data
-        self._safe_seek(self.image_path_offset + optional_data_offset, optional_data_size_bytes)
-        
-        offset = 0
-        while offset < optional_data_size_bytes:
-            opt_data_header = self.image_fd.read(4)
-            if len(opt_data_header) != 4:
-                print("Warning: Optional Data Header read error, unable to read 4 bytes.")
-                break
-            offset += 4
 
-            header_word = struct.unpack('<I', opt_data_header)[0]
-            data_id = header_word & 0xFFFF
-            size_words = (header_word >> 16) & 0xFFFF
-            if data_id == 0 or size_words == 0 or data_id == 0xFFFF:
-                # Indicates padding or end of optional data, so we're done
-                break
-
-            # Verify entry fits within optional data region
-            if offset + (size_words - 1) * 4 > optional_data_size_bytes:
-                break
-
-            opt_data = Versal2VE2VMOptionalData()
-            opt_data.data_id = data_id
-            opt_data.size_words = size_words
-
-            if size_words == 1:
-                opt_data.data = b''  # Only header + checksum
-            else:
-                # Size_words - 1, as the size word IS part of the size!
-                opt_data.data = self.image_fd.read((size_words - 1) * 4)
-                if len(opt_data.data) != ((size_words - 1) * 4):
-                    print(f"Warning: Optional Data Header read error, unable to read {(size_words - 1) * 4} bytes.")
-                    break
-                offset += (size_words - 1) * 4
-
-                opt_data.checksum = opt_data.data[-4:]
-                opt_data.checksum = struct.unpack('<I', opt_data.checksum)[0]
-                opt_data.data = opt_data.data[:-4]
-
-            self.optional_data.append(opt_data)
-    
-    def list_optional_data(self) -> List[Tuple[int, str, int, bool]]:
-        """List all optional data entries in the PDI.
-        
-        Returns:
-            A list of tuples containing:
-                - Index (int): The entry index
-                - Data ID Name (str): Human-readable name of the data ID
-                - Data Size (int): Size of the data in bytes (excluding header and checksum)
-                - Checksum Valid (bool): Whether the checksum is valid
-        
-        Raises:
-            RuntimeError: If no image data has been parsed.
-        """
-        if not self.image_fd:
-            raise RuntimeError("No image data loaded. Call open() first.")
-        
-        result = []
-        for idx, opt_data in enumerate(self.optional_data):
-            data_id_name = opt_data.get_data_id_name()
-            data_size = len(opt_data.data) if opt_data.data else 0
-            checksum_valid = opt_data.verify_checksum()
-            result.append((idx, data_id_name, data_size, checksum_valid))
-        
-        return result
-    
-    def extract_optional_data(self, index: int, filename: Optional[str] = None) -> bool:
-        """Extract optional data entry to a file.
-        
-        Args:
-            index: The index of the optional data entry to extract.
-            filename: Optional filename to write the data to.
-                     If not provided, uses format: optional_data_<id>_<index>.bin
-        
-        Returns:
-            True if extraction was successful, False otherwise.
-        
-        Raises:
-            RuntimeError: If no image data is loaded.
-            IndexError: If the index is out of range.
-        """
-        if not self.image_fd:
-            raise RuntimeError("No image data loaded. Call open() first.")
-        
-        if index < 0 or index >= len(self.optional_data):
-            raise IndexError(f"Optional data index {index} out of range (0-{len(self.optional_data) - 1})")
-        
-        opt_data = self.optional_data[index]
-        
-        # Determine output filename
-        if filename is None:
-            data_id_name = opt_data.get_data_id_name().lower()
-            filename = f"optional_data_{data_id_name}_{index}.bin"
-        
-        # Write data to file
-        with open(filename, 'wb') as output_fd:
-            if opt_data.data:
-                output_fd.write(opt_data.data)
-        
-        return True
