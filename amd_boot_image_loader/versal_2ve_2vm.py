@@ -1804,17 +1804,20 @@ class Versal2VE2VMBootImageLoader(BootImageLoader):
             # Hash Block Offset at 0x64 (4 bytes, little-endian, words)
             self.image_header_table.hash_block_offset = struct.unpack('<I', self.image_fd.read(4))[0]
             
-            # PPK1 Size at 0x68 (4 bytes, little-endian)
-            self.image_header_table.ppk1_size = struct.unpack('<I', self.image_fd.read(4))[0]
+            # Total PPK Size at 0x68 (4 bytes, little-endian)
+            self.image_header_table.total_ppk_size = struct.unpack('<I', self.image_fd.read(4))[0]
             
-            # PPK2 Size at 0x6C (4 bytes, little-endian)
-            self.image_header_table.ppk2_size = struct.unpack('<I', self.image_fd.read(4))[0]
+            # Actual PPK Size at 0x6C (4 bytes, little-endian)
+            self.image_header_table.actual_ppk_size = struct.unpack('<I', self.image_fd.read(4))[0]
             
-            # SPK Signature Size at 0x70 (4 bytes, little-endian)
-            self.image_header_table.spk_signature_size = struct.unpack('<I', self.image_fd.read(4))[0]
+            # Total Hash Block Signature Size at 0x70 (4 bytes, little-endian)
+            self.image_header_table.total_hash_block_signature_size = struct.unpack('<I', self.image_fd.read(4))[0]
             
-            # Reserved at 0x74-0x7B (8 bytes) - skip
-            _ = self.image_fd.read(8)
+            # Actual Hash Block Signature Size at 0x74 (4 bytes, little-endian)
+            self.image_header_table.actual_hash_block_signature_size = struct.unpack('<I', self.image_fd.read(4))[0]
+            
+            # Reserved at 0x78 (4 bytes) - skip
+            _ = self.image_fd.read(4)
             
             # Checksum at 0x7C (4 bytes, little-endian)
             self.image_header_table.checksum = struct.unpack('<I', self.image_fd.read(4))[0]
@@ -1960,29 +1963,32 @@ class Versal2VE2VMBootImageLoader(BootImageLoader):
                     # Partition Revoke ID at 0x54 (4 bytes, little-endian)
                     partition_header.partition_revoke_id = struct.unpack('<I', self.image_fd.read(4))[0]
                     
-                    # Measured Boot Address at 0x58-0x5F (8 bytes)
-                    partition_header.measured_boot_address = struct.unpack('<Q', self.image_fd.read(8))[0]
+                    # Measured Boot Address at 0x58 (4 bytes, little-endian)
+                    partition_header.measured_boot_address = struct.unpack('<I', self.image_fd.read(4))[0]
                     
-                    # Auth Header at 0x60 (4 bytes, little-endian)
+                    # Auth Header at 0x5C (4 bytes, little-endian)
                     partition_header.auth_header = struct.unpack('<I', self.image_fd.read(4))[0]
                     
-                    # Hash Block Length at 0x64 (4 bytes, little-endian, words)
+                    # Hash Block Length at 0x60 (4 bytes, little-endian, words)
                     partition_header.hash_block_length = struct.unpack('<I', self.image_fd.read(4))[0]
                     
-                    # Hash Block Offset at 0x68 (4 bytes, little-endian, words)
+                    # Hash Block Offset at 0x64 (4 bytes, little-endian, words)
                     partition_header.hash_block_offset = struct.unpack('<I', self.image_fd.read(4))[0]
                     
-                    # PPK1 Size at 0x6C (4 bytes, little-endian)
-                    partition_header.ppk1_size = struct.unpack('<I', self.image_fd.read(4))[0]
+                    # Total PPK Size at 0x68 (4 bytes, little-endian)
+                    partition_header.total_ppk_size = struct.unpack('<I', self.image_fd.read(4))[0]
                     
-                    # PPK2 Size at 0x70 (4 bytes, little-endian)
-                    partition_header.ppk2_size = struct.unpack('<I', self.image_fd.read(4))[0]
+                    # Actual PPK Size at 0x6C (4 bytes, little-endian)
+                    partition_header.actual_ppk_size = struct.unpack('<I', self.image_fd.read(4))[0]
                     
-                    # SPK Signature Size at 0x74 (4 bytes, little-endian)
-                    partition_header.spk_signature_size = struct.unpack('<I', self.image_fd.read(4))[0]
+                    # Total Hash Block Signature Size at 0x70 (4 bytes, little-endian)
+                    partition_header.total_hash_block_signature_size = struct.unpack('<I', self.image_fd.read(4))[0]
                     
-                    # Header Signature Size at 0x78 (4 bytes, little-endian)
-                    partition_header.header_signature_size = struct.unpack('<I', self.image_fd.read(4))[0]
+                    # Actual Hash Block Signature Size at 0x74 (4 bytes, little-endian)
+                    partition_header.actual_hash_block_signature_size = struct.unpack('<I', self.image_fd.read(4))[0]
+                    
+                    # Reserved at 0x78 (4 bytes) - skip
+                    _ = self.image_fd.read(4)
                     
                     # Header Checksum at 0x7C (4 bytes, little-endian)
                     partition_header.header_checksum = struct.unpack('<I', self.image_fd.read(4))[0]
@@ -2076,9 +2082,10 @@ class Versal2VE2VMBootImageLoader(BootImageLoader):
             print(f"  Auth Header: {hex(self.image_header_table.auth_header) if self.image_header_table.auth_header is not None else 'Not read'}")
             print(f"  Hash Block Length: {self.image_header_table.hash_block_length if self.image_header_table.hash_block_length is not None else 'Not read'} (words)")
             print(f"  Hash Block Offset: {hex(self.image_header_table.hash_block_offset) if self.image_header_table.hash_block_offset is not None else 'Not read'} (words)")
-            print(f"  PPK1 Size: {self.image_header_table.ppk1_size if self.image_header_table.ppk1_size is not None else 'Not read'}")
-            print(f"  PPK2 Size: {self.image_header_table.ppk2_size if self.image_header_table.ppk2_size is not None else 'Not read'}")
-            print(f"  SPK Signature Size: {self.image_header_table.spk_signature_size if self.image_header_table.spk_signature_size is not None else 'Not read'}")
+            print(f"  Total PPK Size: {self.image_header_table.total_ppk_size if self.image_header_table.total_ppk_size is not None else 'Not read'}")
+            print(f"  Actual PPK Size: {self.image_header_table.actual_ppk_size if self.image_header_table.actual_ppk_size is not None else 'Not read'}")
+            print(f"  Total Hash Block Signature Size: {self.image_header_table.total_hash_block_signature_size if self.image_header_table.total_hash_block_signature_size is not None else 'Not read'}")
+            print(f"  Actual Hash Block Signature Size: {self.image_header_table.actual_hash_block_signature_size if self.image_header_table.actual_hash_block_signature_size is not None else 'Not read'}")
             print(f"  Checksum: {hex(self.image_header_table.checksum) if self.image_header_table.checksum is not None else 'Not read'}")
         
         # Display Optional Data Entries
