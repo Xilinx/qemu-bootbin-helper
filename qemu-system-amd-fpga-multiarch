@@ -1103,7 +1103,25 @@ def configure_zynq(known_args: dict[str, str | None], unknown_args: list[str], d
             need_dtb = True
             with ZynqBootImageLoader(boot_bin_path, 0) as loader:
                 loader.parse()
+
+                # Check for user_defined_fields, this might have boot.bin version info
+                if loader.boot_header.user_defined_fields:
+                    # Extract and print ASCII characters from the data
+                    ascii_chars = []
+                    for byte in loader.boot_header.user_defined_fields:
+                        # Check if byte is printable ASCII (space to tilde: 32-126)
+                        if 32 <= byte <= 126:
+                            ascii_chars.append(chr(byte))
+                        elif byte == 0:
+                            # Null terminator - stop here
+                            break
+                        else:
+                            # Non-printable, non-null character - stop
+                            break
                     
+                    if ascii_chars:
+                        print(f"boot.bin udf: {''.join(ascii_chars)}")
+
                 # Count total partitions across all images
                 total_partitions = sum(len(partition_headers) for _, partition_headers in loader.image)
                 print(f"There are {total_partitions} partition(s) from {len(loader.image)} image(s)...")
@@ -1344,7 +1362,25 @@ def configure_zynqmp(known_args: dict[str, str | None], unknown_args: list[str],
             trusted_firmware = 0
             with ZynqmpBootImageLoader(boot_bin_path, 0) as loader:
                 loader.parse()
+
+                # Check for user_defined_fields, this might have boot.bin version info
+                if loader.boot_header.user_defined_fields:
+                    # Extract and print ASCII characters from the data
+                    ascii_chars = []
+                    for byte in loader.boot_header.user_defined_fields:
+                        # Check if byte is printable ASCII (space to tilde: 32-126)
+                        if 32 <= byte <= 126:
+                            ascii_chars.append(chr(byte))
+                        elif byte == 0:
+                            # Null terminator - stop here
+                            break
+                        else:
+                            # Non-printable, non-null character - stop
+                            break
                     
+                    if ascii_chars:
+                        print(f"boot.bin udf: {''.join(ascii_chars)}")
+
                 # Count total partitions across all images
                 total_partitions = sum(len(partition_headers) for _, partition_headers in loader.image)
                 print(f"There are {total_partitions} partition(s) from {len(loader.image)} image(s)...")
@@ -1704,6 +1740,27 @@ def configure_versal(known_args: dict[str, str | None], unknown_args: list[str],
             with VersalBootImageLoader(boot_pdi_path, 0) as loader:
                 loader.parse()
                 
+                # Check for optional data 0x21, this might have boot.bin version info
+                if loader.optional_data:
+                    for idx, opt_data in enumerate(loader.optional_data):
+                        if opt_data.data_id == 0x21:
+                            if opt_data.data:
+                                # Extract and print ASCII characters from the data
+                                ascii_chars = []
+                                for byte in opt_data.data:
+                                    # Check if byte is printable ASCII (space to tilde: 32-126)
+                                    if 32 <= byte <= 126:
+                                        ascii_chars.append(chr(byte))
+                                    elif byte == 0:
+                                        # Null terminator - stop here
+                                        break
+                                    else:
+                                        # Non-printable, non-null character - stop
+                                        break
+                                
+                                if ascii_chars:
+                                    print(f"boot.bin od 0x21: {''.join(ascii_chars)}")
+
                 # Extract boot header
                 bh_filename = os.path.join(machine_path, 'boot_bh.bin')
                 loader.dump_boot_header(bh_filename)
@@ -2018,7 +2075,28 @@ def configure_versal2ve2vm(known_args: dict[str, str | None], unknown_args: list
             
             with Versal2VE2VMBootImageLoader(boot_pdi_path, 0) as loader:
                 loader.parse()
-                
+
+                # Check for optional data 0x21, this might have boot.bin version info
+                if loader.optional_data:
+                    for idx, opt_data in enumerate(loader.optional_data):
+                        if opt_data.data_id == 0x21:
+                            if opt_data.data:
+                                # Extract and print ASCII characters from the data
+                                ascii_chars = []
+                                for byte in opt_data.data:
+                                    # Check if byte is printable ASCII (space to tilde: 32-126)
+                                    if 32 <= byte <= 126:
+                                        ascii_chars.append(chr(byte))
+                                    elif byte == 0:
+                                        # Null terminator - stop here
+                                        break
+                                    else:
+                                        # Non-printable, non-null character - stop
+                                        break
+                                
+                                if ascii_chars:
+                                    print(f"boot.bin od 0x21: {''.join(ascii_chars)}")
+
                 # Extract boot header
                 bh_filename = os.path.join(machine_path, 'boot_bh.bin')
                 loader.dump_boot_header(bh_filename)
