@@ -59,6 +59,24 @@ class Partition(ABC):
         pass
 
 
+class ImageHeaderWrapper:
+    """Wrapper to add partition_headers attribute to image headers.
+
+    This provides compatibility with code that expects image_headers to be a list
+    where each item has a partition_headers attribute.
+    """
+    def __init__(self, image_header, partition_headers):
+        # Copy all attributes from the original image header
+        for attr in dir(image_header):
+            if not attr.startswith('_'):
+                try:
+                    setattr(self, attr, getattr(image_header, attr))
+                except AttributeError:
+                    pass
+        # Add the partition_headers attribute
+        self.partition_headers = partition_headers
+
+
 class BootImageLoader(ABC):
     """Abstract base class for loading and processing AMD boot images."""
 
