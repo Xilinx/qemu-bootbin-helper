@@ -131,6 +131,27 @@ Examples:
                         print(f"qemu load argument: -device loader,file={output_path},addr=0x{load_addr:016x},force-raw=on")
                     else:
                         print(f"  (Configuration data - no QEMU load address)")
+            
+            # Extract optional data if present
+            print(f"\nFound {len(loader.optional_data)} optional data entries")
+            if loader.optional_data:
+                print(f"Extracting optional data entries with non-empty data...")
+                count = 0
+                for idx, opt_data in enumerate(loader.optional_data):
+                    data_id = opt_data.data_id if opt_data.data_id is not None else 0
+                    data_id_name = opt_data.get_data_id_name()
+                    data_size = len(opt_data.data) if opt_data.data else 0
+                    print(f"  Optional data {idx}: ID={data_id:#06x} ({data_id_name}), Size={data_size} bytes")
+                    if opt_data.data:
+                        filename = f"optional_data_{data_id:02X}"
+                        output_path = output_dir / filename
+                        print(f"    Extracting to: {output_path}")
+                        loader.extract_optional_data(idx, str(output_path))
+                        count += 1
+                if count > 0:
+                    print(f"Extracted {count} optional data file(s)")
+                else:
+                    print("No optional data entries with data to extract")
         
         return 0
         
