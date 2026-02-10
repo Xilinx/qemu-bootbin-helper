@@ -51,14 +51,6 @@ class PartitionHeader(ABC):
         pass
 
 
-class Partition(ABC):
-    """Abstract base class for partitions."""
-    
-    def __init__(self) -> None:
-        """Initialize the partition."""
-        pass
-
-
 class ImageHeaderWrapper:
     """Wrapper to add partition_headers attribute to image headers.
 
