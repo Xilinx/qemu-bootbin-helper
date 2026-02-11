@@ -11,10 +11,20 @@
 
 import sys
 import subprocess
-from amd_boot_image_loader.zynq import ZynqBootImageLoader
-from amd_boot_image_loader.zynqmp import ZynqmpBootImageLoader
-from amd_boot_image_loader.versal import VersalBootImageLoader
-from amd_boot_image_loader.versal_2ve_2vm import Versal2VE2VMBootImageLoader
+
+try:
+    from amd_boot_image_loader.zynq import ZynqBootImageLoader
+    from amd_boot_image_loader.zynqmp import ZynqmpBootImageLoader
+    from amd_boot_image_loader.versal import VersalBootImageLoader
+    from amd_boot_image_loader.versal_2ve_2vm import Versal2VE2VMBootImageLoader
+except ModuleNotFoundError:
+    # Relaunch the helper and look for nativepython3 in the same directory
+    import os
+    nativepython3 = os.path.join(os.path.dirname(sys.argv[0]), 'nativepython3')
+    args = [ nativepython3 ] + sys.argv
+    env = os.environ
+    os.execve(nativepython3, args, env)
+    sys.exit(1)
 
 VERSION = "2026.1"
 SUPPORTED_ARCHS = [ 'zynq' , 'zynqmp', 'versal', 'versal2ve2vm']
