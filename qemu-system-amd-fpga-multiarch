@@ -9,6 +9,7 @@
 # AMD FPGA Wrapper used to emulate on-chip-loader behavior, configure qemu,
 # and launch qemu for system emulation
 
+import os
 import sys
 import subprocess
 
@@ -19,12 +20,14 @@ try:
     from amd_boot_image_loader.versal_2ve_2vm import Versal2VE2VMBootImageLoader
 except ModuleNotFoundError:
     # Relaunch the helper and look for nativepython3 in the same directory
-    import os
-    nativepython3 = os.path.join(os.path.dirname(sys.argv[0]), 'nativepython3')
+    nativepython3 = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'nativepython3')
     args = [ nativepython3 ] + sys.argv
     env = os.environ
     os.execve(nativepython3, args, env)
     sys.exit(1)
+
+# The other qemu executables are expected to be in our path
+binpath = os.path.dirname(os.path.abspath(__file__))
 
 VERSION = "2026.1"
 SUPPORTED_ARCHS = [ 'zynq' , 'zynqmp', 'versal', 'versal2ve2vm']
@@ -605,7 +608,6 @@ def get_mtd_contents(mtd_file: str | None, kernel_file: str | None, boot_arch: s
     Returns:
         int: Multiboot value of loaded boot image, or -1 on failure
     """
-    import os
     from flash_stripe import unstripe
     
     # Check if files exist
@@ -777,8 +779,6 @@ def get_sd_contents(sd_file: str | None, kernel_file: str | None, machine_path: 
     if not sd_file or not machine_path:
         return -1
     
-    import os
-    
     try:
         # Check if files exist
         if not os.path.exists(sd_file):
@@ -830,7 +830,6 @@ def extract_boot_bin_from_disk(disk_image: str, destination: str, multiboot: int
     Returns:
         int: Multiboot number of the file found (0 for boot.bin), or None if not found
     """
-    import os
     import subprocess
     import re
     
@@ -985,7 +984,6 @@ def configure_zynq(known_args: dict[str, str | None], unknown_args: list[str], d
         drives: Dictionary of parsed drive configurations by interface type
         machine_path: Path to machine working directory for extracted files
     """
-    import os
     
     # Get boot mode description
     boot_mode_name = get_boot_mode_name(known_args['boot_arch'], known_args.get('boot_mode'))
@@ -1194,7 +1192,6 @@ def configure_zynqmp(known_args: dict[str, str | None], unknown_args: list[str],
         drives: Dictionary of parsed drive configurations by interface type
         machine_path: Path to machine working directory for extracted files
     """
-    import os
     
     # Get boot mode description
     boot_mode_name = get_boot_mode_name(known_args['boot_arch'], known_args.get('boot_mode'))
@@ -1557,7 +1554,6 @@ def configure_versal(known_args: dict[str, str | None], unknown_args: list[str],
         drives: Dictionary of parsed drive configurations by interface type
         machine_path: Path to machine working directory for extracted files
     """
-    import os
     
     # Get boot mode description
     boot_mode_name = get_boot_mode_name(known_args['boot_arch'], known_args.get('boot_mode'))
@@ -1848,7 +1844,6 @@ def configure_versal2ve2vm(known_args: dict[str, str | None], unknown_args: list
         drives: Dictionary of parsed drive configurations by interface type
         machine_path: Path to machine working directory for extracted files
     """
-    import os
     
     # Get boot mode description
     boot_mode_name = get_boot_mode_name(known_args['boot_arch'], known_args.get('boot_mode'))
@@ -2187,7 +2182,6 @@ def main() -> None:
     - 1 on configuration errors or invalid arguments
     - QEMU exit code if QEMU fails
     """
-    import os
     import tempfile
     import shutil
     import atexit
@@ -2291,20 +2285,20 @@ def main() -> None:
     rv_type = ""
 
     if QEMU_PMU_ARGS and boot_arch == 'zynqmp':
-        mb_cmd_list = ['qemu-system-microblazeel'] + QEMU_PMU_ARGS + ['-machine-path', machine_path]
+        mb_cmd_list = [f'{binpath}/qemu-system-microblazeel'] + QEMU_PMU_ARGS + ['-machine-path', machine_path]
         mb_type = "PMU"
 
     elif QEMU_PLM_ARGS and boot_arch in ['versal', 'versal2ve2vm']:
-        mb_cmd_list = ['qemu-system-microblazeel'] + QEMU_PLM_ARGS + ['-machine-path', machine_path]
+        mb_cmd_list = [f'{binpath}/qemu-system-microblazeel'] + QEMU_PLM_ARGS + ['-machine-path', machine_path]
         mb_type = "PLM"
 
     if QEMU_ASU_ARGS and boot_arch == 'versal2ve2vm':
-        rv_cmd_list = ['qemu-system-riscv32'] + QEMU_ASU_ARGS + ['-machine-path', machine_path]
+        rv_cmd_list = [f'{binpath}/qemu-system-riscv32'] + QEMU_ASU_ARGS + ['-machine-path', machine_path]
         rv_type = "ASU"
 
     # qemu-system-aarch64 is valid for both Zynq (32-bit) and the 64-bit SoCs
     # Build command as list to avoid shell injection vulnerabilities
-    apu_cmd_list = ['qemu-system-aarch64'] + QEMU_APU_ARGS + ['-machine-path', machine_path]
+    apu_cmd_list = [f'{binpath}/qemu-system-aarch64'] + QEMU_APU_ARGS + ['-machine-path', machine_path]
     print(f"\nAPU instance cmd: {' '.join(apu_cmd_list)}\n")
 
     process_mb = None
