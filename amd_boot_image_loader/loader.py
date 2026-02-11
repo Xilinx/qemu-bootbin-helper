@@ -56,17 +56,19 @@ class ImageHeaderWrapper:
 
     This provides compatibility with code that expects image_headers to be a list
     where each item has a partition_headers attribute.
+
+    Uses composition: attribute access is delegated to the wrapped image header
+    via __getattr__, so the wrapper transparently exposes all of the original
+    header's attributes without copying them.
     """
     def __init__(self, image_header, partition_headers):
-        # Copy all attributes from the original image header
-        for attr in dir(image_header):
-            if not attr.startswith('_'):
-                try:
-                    setattr(self, attr, getattr(image_header, attr))
-                except AttributeError:
-                    pass
-        # Add the partition_headers attribute
+        self._image_header = image_header
         self.partition_headers = partition_headers
+
+    def __getattr__(self, name):
+        # Called only when normal attribute lookup fails, so self.partition_headers
+        # and self._image_header are found via __dict__ without entering here.
+        return getattr(self._image_header, name)
 
 
 class BootImageLoader(ABC):
