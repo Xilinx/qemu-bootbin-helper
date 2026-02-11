@@ -87,15 +87,15 @@ Required Options:
                            Supported: {', '.join(SUPPORTED_ARCHS)}
   -boot mode=<num>         Specify boot mode number (mandatory){boot_modes_text}
 
+  -pmu-args <args>         Arguments passed to PMU emulation (zynqmp only)
+  -plm-args <args>         Arguments passed to PLM emulation (versal, versal2ve2vm)
+  -asu-args <args>         Arguments passed to ASU emulation (versal2ve2vm only)
+                           Note: -pmu-args cannot be used with -plm-args or -asu-args
 Optional Arguments:
   -boot multiboot=<value>  Specify multiboot value (int or hex)
   -kernel <path>           Specify kernel image path
   -dtb <path>              Specify APU device tree path
   -machine-path <path>     Specify machine working directory
-  -pmu-args <args>         Arguments passed to PMU emulation (zynqmp only)
-  -plm-args <args>         Arguments passed to PLM emulation (versal, versal2ve2vm)
-  -asu-args <args>         Arguments passed to ASU emulation (versal2ve2vm only)
-                           Note: -pmu-args cannot be used with -plm-args or -asu-args
   --version                Display version information
   -h, -help, --help        Display this help message
 
@@ -632,7 +632,7 @@ def get_mtd_contents(mtd_file: str | None, kernel_file: str | None, boot_arch: s
                 percentage = 100.0 * (offset * 2) / total_size if total_size > 0 else 0
                 print(f"\r{label}: {offset * 2} / {total_size} bytes ({percentage:.1f}%)", 
                       end='', file=sys.stderr)
-                if offset >= total_size:
+                if offset * 2 >= total_size:
                     print(file=sys.stderr)  # Newline at end
             return progress_callback
 
@@ -642,7 +642,7 @@ def get_mtd_contents(mtd_file: str | None, kernel_file: str | None, boot_arch: s
         mtd_file_size = os.path.getsize(mtd_file) if os.path.exists(mtd_file) else 0
         mtd_file2_size = os.path.getsize(mtd_file2) if os.path.exists(mtd_file2) else 0
         if mtd_file_size != mtd_file2_size:
-            print(f"Error: MTD files are not the same size {mtd_file_size} != {mtd_file2_size}")
+            print(f"Error: MTD files are not the same size {mtd_file_size} != {mtd_file2_size}", file=sys.stderr)
             return -1
 
         total_mtd_size = mtd_file_size + mtd_file2_size
@@ -650,8 +650,6 @@ def get_mtd_contents(mtd_file: str | None, kernel_file: str | None, boot_arch: s
         if not unstripe([mtd_file, mtd_file2], unstriped_file, status_callback=callback):
             print(f"Error: Failed to unstripe MTD files", file=sys.stderr)
             return -1
-
-        print()
         
         # Use the unstriped file for all subsequent processing
         mtd_file = unstriped_file
@@ -2246,6 +2244,64 @@ def main() -> None:
         print(f"\nSupported modes for {boot_arch}: {', '.join(modes_list)}", file=sys.stderr)
         sys.exit(1)
     
+    # Now that we have done basic validation, we should ensure the required
+    # qemu binaries are available and stop before doing a lot of expensive
+    # processing.
+    #
+    # We will prefer any qemu binaries in the same path as ourselves,
+    # otherwise falling back to the system path
+    mb_cmd_path = None
+    if boot_arch == 'zynqmp':
+        if known_args.get('pmu_args'):
+            mb_cmd_path = 'qemu-system-microblazeel'
+            if os.path.exists(f'{binpath}/qemu-system-microblazeel'):
+                mb_cmd_path = f'{binpath}/qemu-system-microblazeel'
+        else:
+            print(f"Error: {boot_arch} architecture, but no pmu_args defined", file=sys.stderr)
+            sys.exit(1)
+
+    if boot_arch in ['versal', 'versal2ve2vm']:
+        if known_args.get('plm_args'):
+            mb_cmd_path = 'qemu-system-microblazeel'
+            if os.path.exists(f'{binpath}/qemu-system-microblazeel'):
+                mb_cmd_path = f'{binpath}/qemu-system-microblazeel'
+        else:
+            print(f"Error: {boot_arch} architecture, but no plm_args defined", file=sys.stderr)
+            sys.exit(1)
+
+    rv_cmd_path = None
+    if boot_arch == 'versal2ve2vm':
+        if known_args.get('asu_args'):
+            rv_cmd_path = 'qemu-system-riscv32'
+            if os.path.exists(f'{binpath}/qemu-system-riscv32'):
+                rv_cmd_path = f'{binpath}/qemu-system-riscv32'
+        else:
+            print(f"Error: {boot_arch} architecture, but no asu_args defined", file=sys.stderr)
+            sys.exit(1)
+
+    apu_cmd_path = 'qemu-system-aarch64'
+    if os.path.exists(f'{binpath}/qemu-system-aarch64'):
+        apu_cmd_path = f'{binpath}/qemu-system-aarch64'
+
+    missing_qemu = False
+    if mb_cmd_path:
+        if not shutil.which(mb_cmd_path):
+            print(f"Error: Unable to find required qemu binary {mb_cmd_path}", file=sys.stderr)
+            missing_qemu = True
+
+    if rv_cmd_path:
+        if not shutil.which(rv_cmd_path):
+            print(f"Error: Unable to find required qemu binary {rv_cmd_path}", file=sys.stderr)
+            missing_qemu = True
+
+    if apu_cmd_path:
+        if not shutil.which(apu_cmd_path):
+            print(f"Error: Unable to find required qemu binary {apu_cmd_path}", file=sys.stderr)
+            missing_qemu = True
+
+    if missing_qemu:
+        sys.exit(1)
+
     # Parse drive arguments from unknown args
     drives = parse_drive_arguments(unknown_args)
     
@@ -2306,21 +2362,20 @@ def main() -> None:
     rv_type = ""
 
     if QEMU_PMU_ARGS and boot_arch == 'zynqmp':
-        mb_cmd_list = [f'{binpath}/qemu-system-microblazeel'] + QEMU_PMU_ARGS + ['-machine-path', machine_path]
+        mb_cmd_list = [mb_cmd_path] + QEMU_PMU_ARGS + ['-machine-path', machine_path]
         mb_type = "PMU"
 
     elif QEMU_PLM_ARGS and boot_arch in ['versal', 'versal2ve2vm']:
-        mb_cmd_list = [f'{binpath}/qemu-system-microblazeel'] + QEMU_PLM_ARGS + ['-machine-path', machine_path]
+        mb_cmd_list = [mb_cmd_path] + QEMU_PLM_ARGS + ['-machine-path', machine_path]
         mb_type = "PLM"
 
     if QEMU_ASU_ARGS and boot_arch == 'versal2ve2vm':
-        rv_cmd_list = [f'{binpath}/qemu-system-riscv32'] + QEMU_ASU_ARGS + ['-machine-path', machine_path]
+        rv_cmd_list = [rv_cmd_path] + QEMU_ASU_ARGS + ['-machine-path', machine_path]
         rv_type = "ASU"
 
     # qemu-system-aarch64 is valid for both Zynq (32-bit) and the 64-bit SoCs
     # Build command as list to avoid shell injection vulnerabilities
-    apu_cmd_list = [f'{binpath}/qemu-system-aarch64'] + QEMU_APU_ARGS + ['-machine-path', machine_path]
-    print(f"\nAPU instance cmd: {' '.join(apu_cmd_list)}\n")
+    apu_cmd_list = [apu_cmd_path] + QEMU_APU_ARGS + ['-machine-path', machine_path]
 
     process_mb = None
     process_rv = None
@@ -2336,6 +2391,7 @@ def main() -> None:
 
     apu_rc = 0
     if apu_cmd_list:
+        print(f"\nAPU instance cmd: {' '.join(apu_cmd_list)}\n")
         process_apu = subprocess.Popen(apu_cmd_list, stderr=subprocess.PIPE)
 
     rc = 0
