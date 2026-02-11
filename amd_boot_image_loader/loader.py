@@ -368,8 +368,11 @@ class BootImageLoader(ABC):
         bytes_remaining = length
         with open(filename, 'wb') as output_fd:
             while bytes_remaining > 0:
-                read_size = min(chunk_size, bytes_remaining)
-                chunk = self.image_fd.read(read_size)
+                write_size = min(chunk_size, bytes_remaining)
+                chunk = self.image_fd.read(write_size)
+                if not chunk:
+                    raise IOError(f"Unexpected end of file while extracting partition to '{filename}' "
+                                  f"({length - bytes_remaining} of {length} bytes read)")
                 output_fd.write(chunk)
-                bytes_remaining -= read_size
+                bytes_remaining -= len(chunk)
 
