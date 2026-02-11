@@ -625,12 +625,33 @@ def get_mtd_contents(mtd_file: str | None, kernel_file: str | None, boot_arch: s
             return -1
         
         # Unstripe the two MTD files into a single file in machine_path
+        def create_progress_callback(total_size: int, label: str = "Progress"):
+            """Create a callback that displays current offset / total file size."""
+            def progress_callback(offset: int) -> None:
+                # The offset in an unstripe operation is only for one of the input file
+                percentage = 100.0 * (offset * 2) / total_size if total_size > 0 else 0
+                print(f"\r{label}: {offset * 2} / {total_size} bytes ({percentage:.1f}%)", 
+                      end='', file=sys.stderr)
+                if offset >= total_size:
+                    print(file=sys.stderr)  # Newline at end
+            return progress_callback
+
         unstriped_file = os.path.join(machine_path, 'mtd_unstriped.bin')
         print(f"Unstriping MTD files '{mtd_file}' and '{mtd_file2}' to '{unstriped_file}'")
         
-        if not unstripe([mtd_file, mtd_file2], unstriped_file):
+        mtd_file_size = os.path.getsize(mtd_file) if os.path.exists(mtd_file) else 0
+        mtd_file2_size = os.path.getsize(mtd_file2) if os.path.exists(mtd_file2) else 0
+        if mtd_file_size != mtd_file2_size:
+            print(f"Error: MTD files are not the same size {mtd_file_size} != {mtd_file2_size}")
+            return -1
+
+        total_mtd_size = mtd_file_size + mtd_file2_size
+        callback = create_progress_callback(total_mtd_size, "Unstriping")
+        if not unstripe([mtd_file, mtd_file2], unstriped_file, status_callback=callback):
             print(f"Error: Failed to unstripe MTD files", file=sys.stderr)
             return -1
+
+        print()
         
         # Use the unstriped file for all subsequent processing
         mtd_file = unstriped_file
