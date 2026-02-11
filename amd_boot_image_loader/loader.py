@@ -216,10 +216,10 @@ class BootImageLoader(ABC):
         if len(raw_data) < 4:
             raise ValueError("Image data too small to contain magic bytes.")
         
-        self.boot_header.header_signature = struct.unpack('>I', raw_data)[0].to_bytes(4, 'little')
+        self.boot_header.header_signature = raw_data
         
-        # Verify it matches "XLNX" (0x58, 0x4C, 0x4E, 0x58) in little-endian
-        expected_magic = b'XLNX'
+        # Verify raw file bytes match the little-endian representation of HEADER_ID_WORD
+        expected_magic = struct.pack('<I', self.boot_header.HEADER_ID_WORD)
         
         return self.boot_header.header_signature == expected_magic
     
@@ -256,12 +256,12 @@ class BootImageLoader(ABC):
         if len(raw_data) < 4:
             raise ValueError("Image data too small to contain width information.")
         
-        self.boot_header.width_detection_word = struct.unpack('>I', raw_data)[0].to_bytes(4, 'little')
+        self.boot_header.width_detection_word = raw_data
         
-        # Unpack as little-endian 32-bit integer
-        width_value = bytes.fromhex('aa995566')
+        # Compare raw file bytes against the little-endian representation of WIDTH_DETECTION
+        width_value = struct.pack('<I', self.boot_header.WIDTH_DETECTION)
         
-        return self.boot_header.width_detection_word == width_value 
+        return self.boot_header.width_detection_word == width_value
     
     @abstractmethod
     def debug(self) -> None:

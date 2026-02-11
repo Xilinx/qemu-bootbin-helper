@@ -76,13 +76,11 @@ class ZynqBootHeader(BootHeader):
         Returns:
             The computed checksum as a 32-bit unsigned integer.
         """
-        # width_detection_word and header_signature are stored with byte-swap
-        # (read as big-endian, stored as little-endian bytes), so we need to
-        # reverse that to get the original file value (read as big-endian integer)
-        width_word = int.from_bytes(self.width_detection_word or b'\x00\x00\x00\x00', 'big')
-        signature_word = int.from_bytes(self.header_signature or b'\x00\x00\x00\x00', 'big')
-        # header_version is stored with byte-swap like width/signature
-        header_version_word = int.from_bytes(self.header_version or b'\x00\x00\x00\x00', 'big')
+        # width_detection_word, header_signature, and header_version are stored
+        # as raw file bytes; unpack as little-endian to get the integer values.
+        width_word = struct.unpack('<I', self.width_detection_word or b'\x00\x00\x00\x00')[0]
+        signature_word = struct.unpack('<I', self.header_signature or b'\x00\x00\x00\x00')[0]
+        header_version_word = struct.unpack('<I', self.header_version or b'\x00\x00\x00\x00')[0]
         
         words = [
             width_word,                          # 0x20
@@ -497,7 +495,7 @@ class ZynqBootImageLoader(BootImageLoader):
 
         # Header Version at 0x2C (4 bytes)
         self._safe_seek(self.image_path_offset + 0x2C, 4)
-        self.boot_header.header_version = struct.unpack('>I', self.image_fd.read(4))[0].to_bytes(4, 'little')
+        self.boot_header.header_version = self.image_fd.read(4)
         
         # Source Offset at 0x30 (4 bytes, little-endian)
         self._safe_seek(self.image_path_offset + 0x30, 4)
@@ -692,7 +690,7 @@ class ZynqBootImageLoader(BootImageLoader):
         print(f"  Width Detection Word: {self.boot_header.width_detection_word.hex() if self.boot_header.width_detection_word else 'Not read'}")
         print(f"  Header Signature: {self.boot_header.header_signature.hex() if self.boot_header.header_signature else 'Not read'}")
         print(f"  Key Source: {hex(self.boot_header.key_source) if self.boot_header.key_source is not None else 'Not read'}")
-        print(f"  Header Version: {hex(int.from_bytes(self.boot_header.header_version, 'big')) if self.boot_header.header_version else 'Not read'}")
+        print(f"  Header Version: {hex(struct.unpack('<I', self.boot_header.header_version)[0]) if self.boot_header.header_version else 'Not read'}")
         print(f"  Source Offset: {self.boot_header.source_offset if self.boot_header.source_offset is not None else 'Not read'}")
         print(f"  FSBL Image Length: {self.boot_header.fsbl_image_length if self.boot_header.fsbl_image_length is not None else 'Not read'}")
         print(f"  FSBL Load Address: {self.boot_header.fsbl_load_address if self.boot_header.fsbl_load_address is not None else 'Not read'}")

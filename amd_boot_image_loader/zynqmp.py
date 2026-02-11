@@ -125,11 +125,10 @@ class ZynqmpBootHeader(BootHeader):
         Returns:
             The computed checksum as a 32-bit unsigned integer.
         """
-        # width_detection_word and header_signature are stored with byte-swap
-        # in verify_magic/detect_width (read as big-endian, stored as little-endian bytes).
-        # To recover the original file value, interpret as big-endian.
-        width_word = int.from_bytes(self.width_detection_word or b'\x00\x00\x00\x00', 'big')
-        signature_word = int.from_bytes(self.header_signature or b'\x00\x00\x00\x00', 'big')
+        # width_detection_word and header_signature are stored as raw file bytes;
+        # unpack as little-endian to get the integer values for checksum computation.
+        width_word = struct.unpack('<I', self.width_detection_word or b'\x00\x00\x00\x00')[0]
+        signature_word = struct.unpack('<I', self.header_signature or b'\x00\x00\x00\x00')[0]
         
         words = [
             width_word,                          # 0x20
