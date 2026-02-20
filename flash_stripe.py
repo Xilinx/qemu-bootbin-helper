@@ -21,8 +21,16 @@ Based on the flash_stripe utility from Xilinx/QEMU.
 import sys
 import os
 import argparse
-from flashstripe import stripe, unstripe
 
+try:
+    from flashstripe import stripe, unstripe
+except ModuleNotFoundError:
+    # Relaunch the helper and look for nativepython3 in the same directory
+    nativepython3 = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'nativepython3')
+    args = [ nativepython3 ] + sys.argv
+    env = os.environ
+    os.execve(nativepython3, args, env)
+    sys.exit(1)
 
 def create_progress_callback(total_size: int, label: str = "Progress"):
     """Create a callback that displays current offset / total file size."""
