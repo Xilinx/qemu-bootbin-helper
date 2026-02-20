@@ -1792,29 +1792,24 @@ def configure_versal(known_args: dict[str, str | None], unknown_args: list[str],
                 print(f"Extracted boot header: {bh_filename}")
                 plm_args += f" -device loader,file={bh_filename},addr=0xf201e000,force-raw=on"
                 
-                # Extract PLM (image 0, partition 0 from pmc_subsys)
-                if len(loader.image) > 0:
-                    image_header, partition_headers = loader.image[0]
-                    if len(partition_headers) > 0:
-                        # Extract the PLM partition
-                        plm_filename = os.path.join(machine_path, 'plm.bin')
-                        loader.extract(0, 0, plm_filename)
-                        print(f"Extracted PLM: {plm_filename}")
-                        
-                        # Get PLM load address
-                        partition_header = partition_headers[0]
-                        load_addr = (partition_header.destination_load_address_hi << 32) | partition_header.destination_load_address_lo
-                        plm_args += f" -device loader,file={plm_filename},addr=0x{load_addr:016x},force-raw=on,cpu-num=1"
-                
                 # Extract PMC CDO
-                try:
-                    pmc_cdo_filename = os.path.join(machine_path, 'pmc_cdo.bin')
-                    loader.dump_pmc_cdo(pmc_cdo_filename)
-                    print(f"Extracted PMC CDO: {pmc_cdo_filename}")
-                    pmc_cdo_load_addr = loader.boot_header.pmc_data_load_address
-                    plm_args += f" -device loader,file={pmc_cdo_filename},addr=0x{pmc_cdo_load_addr:08x},force-raw=on"
-                except ValueError as e:
-                    print(f"Warning: No PMC CDO data available: {e}")
+                pmc_cdo_filename = os.path.join(machine_path, 'pmc_cdo.bin')
+                loader.dump_pmc_cdo(pmc_cdo_filename)
+                print(f"Extracted PMC CDO: {pmc_cdo_filename}")
+                pmc_cdo_load_addr = loader.boot_header.pmc_data_load_address
+                plm_args += f" -device loader,file={pmc_cdo_filename},addr=0x{pmc_cdo_load_addr:08x},force-raw=on"
+
+                # Extract PLM (image 0, partition 0 from pmc_subsys)
+                image_header, partition_headers = loader.image[0]
+                # Extract the PLM partition
+                plm_filename = os.path.join(machine_path, 'plm.bin')
+                loader.extract(0, 0, plm_filename)
+                print(f"Extracted PLM: {plm_filename}")
+                        
+                # Get PLM load address
+                partition_header = partition_headers[0]
+                load_addr = (partition_header.destination_load_address_hi << 32) | partition_header.destination_load_address_lo
+                plm_args += f" -device loader,file={plm_filename},addr=0x{load_addr:016x},force-raw=on,cpu-num=1"
         
         except Exception as e:
             print(f"Error: Could not extract PLM files from boot.pdi: {e}", file=sys.stderr)
