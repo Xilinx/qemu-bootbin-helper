@@ -94,6 +94,7 @@ Required Options:
 Optional Arguments:
   -boot multiboot=<value>  Specify multiboot value (int or hex)
   -kernel <path>           Specify kernel image path
+  -nokernel                Skip kernel validation and remove -kernel
   -dtb <path>              Specify APU device tree path
   -machine-path <path>     Specify machine working directory
   --version                Display version information
@@ -136,6 +137,7 @@ def parse_arguments(args: list[str]) -> tuple[dict[str, str | None], list[str]]:
     - "-boot <option>": Boot options (key=value format)
       Examples: -boot arch=zynq -boot mode=1 -boot multiboot=0x1000
     - "-kernel <path>": Kernel image path
+    - "-nokernel": Skip kernel validation and remove -kernel value
     - "-dtb <path>": APU device tree path
     - "--version": Display version
     - "-h", "-help", "--help": Display help
@@ -146,6 +148,7 @@ def parse_arguments(args: list[str]) -> tuple[dict[str, str | None], list[str]]:
     known_args = {
         'boot_mode': None,
         'kernel': None,
+        'nokernel': False,
         'boot_arch': None,
         'boot_multiboot': None,
         'dtb': None,
@@ -189,6 +192,11 @@ def parse_arguments(args: list[str]) -> tuple[dict[str, str | None], list[str]]:
                 # No value provided, treat as unknown
                 unknown_args.append(arg)
                 i += 1
+        elif arg == '-nokernel':
+            # Handle -nokernel flag
+            known_args['nokernel'] = True
+            i += 1
+            continue
         elif arg == '-dtb':
             # Handle -dtb <path>
             if i + 1 < len(args):
@@ -254,6 +262,10 @@ def parse_arguments(args: list[str]) -> tuple[dict[str, str | None], list[str]]:
         if 'multiboot' in boot_config:
             known_args['boot_multiboot'] = boot_config['multiboot']
      
+    # If -nokernel is set, remove the -kernel value
+    if known_args.get('nokernel'):
+        known_args['kernel'] = None
+
     # Check for mutual exclusivity of -pmu-args with -plm-args and -asu-args
     if known_args.get('pmu_args') and known_args.get('plm_args'):
         print(f"Error: -pmu-args and -plm-args cannot be used together", file=sys.stderr)
