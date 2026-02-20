@@ -2,6 +2,6 @@
 
 """Flash stripe/unstripe utilities."""
 
-from .flash_stripe import stripe, unstripe
+from .flashstripe import stripe, unstripe
 
 __all__ = ['stripe', 'unstripe']

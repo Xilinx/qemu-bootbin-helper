@@ -23,7 +23,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 
-The flash_stripe package and flash_stripe.py have the following license:
+The flashstripe package and flash_stripe.py have the following license:
 
 Original Copyright (c) 2013 Xilinx Inc
 Written by Peter Crosthwaite <peter.crosthwaite@xilinx.com>

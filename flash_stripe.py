@@ -21,7 +21,7 @@ Based on the flash_stripe utility from Xilinx/QEMU.
 import sys
 import os
 import argparse
-from flash_stripe import stripe, unstripe
+from flashstripe import stripe, unstripe
 
 
 def create_progress_callback(total_size: int, label: str = "Progress"):

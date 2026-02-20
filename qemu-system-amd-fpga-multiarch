@@ -620,7 +620,7 @@ def get_mtd_contents(mtd_file: str | None, kernel_file: str | None, boot_arch: s
     Returns:
         int: Multiboot value of loaded boot image, or -1 on failure
     """
-    from flash_stripe import unstripe
+    from flashstripe import unstripe
     
     # Check if files exist
     if not mtd_file or not machine_path:
