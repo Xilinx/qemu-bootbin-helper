@@ -93,9 +93,9 @@ Required Options:
                            Note: -pmu-args cannot be used with -plm-args or -asu-args
 Optional Arguments:
   -boot multiboot=<value>  Specify multiboot value (int or hex)
-  -kernel <path>           Specify kernel image path
-  -nokernel                Skip kernel validation and remove -kernel
-  -dtb <path>              Specify APU device tree path
+  -kernel <path>           Specify boot.bin path, used to verify extracted boot.bin
+  -nokernel                Skip boot.bin validation and remove -kernel setting
+  -dtb <path>              Specify APU 'hw-dtb' device tree path
   -machine-path <path>     Specify machine working directory
   --version                Display version information
   -h, -help, --help        Display this help message
