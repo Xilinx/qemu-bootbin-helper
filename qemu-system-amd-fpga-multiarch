@@ -1827,7 +1827,7 @@ def configure_versal(known_args: dict[str, str | None], unknown_args: list[str],
             print(f"Error: Could not extract PLM files from boot.pdi: {e}", file=sys.stderr)
             sys.exit(1)
 
-    # Magic values
+    # Magic PMC ROM values
     plm_args += " -device loader,addr=0xf0000000,data=0xba020004,data-len=4"
     plm_args += " -device loader,addr=0xf0000004,data=0xb800fffc,data-len=4"
     # PPU_RST_MODE: 0 Microblaze starts executing
@@ -2164,7 +2164,7 @@ def configure_versal2ve2vm(known_args: dict[str, str | None], unknown_args: list
             print(f"Error: Could not extract PLM files from boot.pdi: {e}", file=sys.stderr)
             sys.exit(1)
 
-    # Magic values
+    # Magic PMC ROM values
     plm_args += " -device loader,addr=0xf0000000,data=0xba020004,data-len=4"
     plm_args += " -device loader,addr=0xf0000004,data=0xb800fffc,data-len=4"
     # PPU_RST_MODE: 0 Microblaze starts executing
