@@ -32,9 +32,9 @@ binpath = os.path.dirname(os.path.abspath(__file__))
 VERSION = "2026.1"
 SUPPORTED_ARCHS = [ 'zynq' , 'zynqmp', 'versal', 'versal2ve2vm']
 SUPPORTED_MODES = { 'zynq' :        [ ( '1', 'QSPI' ), ( '5', 'SD0' ) ],
-                    'zynqmp':       [ ( '1', 'QSPI' ), ( '2', 'QSPI' ), ( '3', 'SD0' ), ( '5', 'SD1' ), ( '6', 'eMMC1' )  ],
+                    'zynqmp':       [ ( '1', 'QSPI' ), ( '2', 'QSPI' ), ( '3', 'SD0' ), ( '5', 'SD1' ), ( '6', 'eMMC1' ), ( '14', 'SD1' )  ],
                     'versal':       [ ( '1', 'QSPI' ), ( '2', 'QSPI' ), ( '3', 'SD0' ), ( '5', 'SD1' ), ( '6', 'eMMC1' ), ( '8', 'OSPI'), ( '14', 'SD1' )],
-                    'versal2ve2vm': [ ( '1', 'QSPI' ), ( '2', 'QSPI' ), ( '3', 'SD0' ), ( '5', 'SD1' ), ( '6', 'eMMC1' ), ( '8', 'OSPI'), ( '11', 'UFS' )],
+                    'versal2ve2vm': [ ( '1', 'QSPI' ), ( '2', 'QSPI' ), ( '3', 'SD0' ), ( '5', 'SD1' ), ( '6', 'eMMC1' ), ( '8', 'OSPI'), ( '11', 'UFS' ), ( '14', 'SD1' )],
                     }
 QEMU_APU_ARGS = []
 QEMU_PMU_ARGS = []
