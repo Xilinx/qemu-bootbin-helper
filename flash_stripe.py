@@ -59,6 +59,17 @@ def main():
     parser.add_argument('files', nargs='+',
                         help='Files to process (first is input/output, rest are output/input)')
     
+    # The name 'unstrip' is a common integration typo, so we check for both.
+    #
+    # Auto-enable unstripe if invoked name contains "_unstrip" or "_unstripe"
+    invoked_name = os.path.basename(sys.argv[0])
+    if '_unstrip' in invoked_name or '_unstripe' in invoked_name:
+        parser.set_defaults(unstripe=True)
+
+    # Auto-enable byte-wise mode if invoked name contains "_bw"
+    if '_bw' in invoked_name:
+        parser.set_defaults(byte_wise=True)
+
     args = parser.parse_args()
     
     if len(args.files) < 2:
