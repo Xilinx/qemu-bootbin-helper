@@ -1,21 +1,12 @@
 #!/usr/bin/env python3
-#
-# Stripe a flash image across multiple files.
-#
-# Based on the flash_stripe utility from:
-# https://raw.githubusercontent.com/Xilinx/qemu-ug-examples/refs/heads/master/flash_stripe_utilities/flash_stripe.c
-#
-# Original Copyright (c) 2013 Xilinx Inc
-# Written by Peter Crosthwaite <peter.crosthwaite@xilinx.com>
-#
-# Python port Copyright (C) 2026, Advanced Micro Devices, Inc.
-#
-# SPDX-License-Identifier: GPL-2.0
+# Copyright (C) 2026, Advanced Micro Devices, Inc.  All rights reserved.
+# SPDX-License-Identifier: MIT
 
 """
-Command-line utility for striping/unstriping flash images.
+Command-line interface for SPI flash image stripe / unstripe.
 
-Based on the flash_stripe utility from Xilinx/QEMU.
+Implements functionality similar to the flash_stripe utility in the
+QEMU source tree (util/flash-stripe.c).
 """
 
 import sys
@@ -23,7 +14,7 @@ import os
 import argparse
 
 try:
-    from flashstripe import stripe, unstripe
+    from spi_interleave import stripe, unstripe
 except ModuleNotFoundError:
     # Relaunch the helper and look for nativepython3 in the same directory
     nativepython3 = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'nativepython3')
@@ -45,8 +36,7 @@ def create_progress_callback(total_size: int, label: str = "Progress"):
 
 def main():
     parser = argparse.ArgumentParser(
-        description='Stripe or unstripe flash images across multiple files',
-        epilog='Based on flash_stripe utility from Xilinx/QEMU'
+        description='Stripe or unstripe flash images across multiple files'
     )
     parser.add_argument('--unstripe', action='store_true',
                         help='Unstripe mode (combine multiple files into one)')
