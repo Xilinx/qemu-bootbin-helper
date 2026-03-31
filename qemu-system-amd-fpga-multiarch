@@ -1527,10 +1527,12 @@ def configure_zynqmp(known_args: dict[str, str | None], unknown_args: list[str],
                     # 0xFF5E023C - CRL_APB: RST_LPD_TOP: Contains various resets, including R5_0 and R5_1
                     # Compute data value based on which R5 CPUs are used (bit 0 = R5_0, bit 1 = R5_1)
                     rst_lpd_top = 0x80008fdc  # Base value with bits 0 and 1 cleared
-                    if r5_0_used:
-                        rst_lpd_top |= 0x1  # Enable bit 0 for R5_0
+                    if r5_0_used and r5_1_used:
+                        pass                # Nothing to be done, we've already cleared the bits
+                    elif r5_0_used:
+                        rst_lpd_top |= 0x2  # Enable bit 1 to keep R5_1 in reset
                     if r5_1_used:
-                        rst_lpd_top |= 0x2  # Enable bit 1 for R5_1
+                        rst_lpd_top |= 0x1  # Enable bit 0 to keep R5_0 in reset
                     apu_args += f" -device loader,addr=0xff5e023c,data=0x{rst_lpd_top:08x},data-len=4"
                     # Not sure what this register is for
                     apu_args += " -device loader,addr=0xff9a0000,data=0x80000218,data-len=4"
