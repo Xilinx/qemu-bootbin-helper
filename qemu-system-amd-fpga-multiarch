@@ -1130,6 +1130,14 @@ def configure_zynq(known_args: dict[str, str | None], unknown_args: list[str], d
     apu_args += " -device loader,addr=0xf8000108,data=0x0001e008,data-len=4" # IO_PLL_CTRL
     apu_args += " -device loader,addr=0xf8000910,data=0xf,data-len=4" # OCM_CFG, enable 4 64KB sections in high ram
 
+    # Both CPUs start executing because we are not using the -kernel option
+    # to load the items to memory from the boot.bin.  On reset, both CPUs
+    # start executing from 0.  To avoid conflicts, we need to park CPU1
+    # using a simple program of:
+    #  1: wfi
+    #     nb 1b
+    apu_args += " -device loader,data=0xeafffffde320f003,data-len=8,addr=0xfffff000 -device loader,addr=0xfffff000,cpu-num=1"
+
     if known_args.get('boot_mode'):
         apu_args += f" -boot mode={known_args.get('boot_mode')}"
 
