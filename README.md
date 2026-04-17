@@ -7,6 +7,9 @@ the boot.bin, constructs appropriate qemu command line arguments and
 orchestrates the system level emulation for Zynq, ZynqMP and Versal
 families of FPGAs.
 
-## License
+## Copyright/License
+
+Copyright (C) 2026 Advanced Micro Devices, Inc.
+SPDX-License-Identifier: MIT
 
 See LICENSE file.
