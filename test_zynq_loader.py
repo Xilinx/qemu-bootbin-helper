@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-# Copyright (C) 2026 Advanced Micro Devices, Inc.
+# Copyright (C) 2026, Advanced Micro Devices, Inc.  All rights reserved.
+# Portions of this file consist of AI-generated content.
 # SPDX-License-Identifier: MIT
 
 """Test program for ZynqBootImageLoader."""
