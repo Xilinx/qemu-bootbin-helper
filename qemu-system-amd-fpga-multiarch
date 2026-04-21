@@ -94,10 +94,11 @@ Required Options:
                            Note: -pmu-args cannot be used with -plm-args or -asu-args
 Optional Arguments:
   -boot multiboot=<value>  Specify multiboot value (int or hex)
-  -boot pmufw              Falls back to legacy behavior where FSBL is ignored,
-                           and the pmufw and applications are directly loaded to
-                           memory (zynqmp only). This may be required if the FSBL
-                           hangs during hardware initialization.
+  -boot pmufw              Default zynqmp behavior where FSBL is skipped and
+                           pmufw plus applications are directly loaded to memory
+                           (zynqmp only).
+  -boot fsbl               Boot via FSBL so QEMU follows the hardware-like flow
+                           from boot.bin (zynqmp only).
   -kernel <path>           Specify boot.bin path, used to verify extracted boot.bin
   -nokernel                Skip boot.bin validation and remove -kernel setting
   -dtb <path>              Specify APU 'hw-dtb' device tree path
@@ -157,6 +158,7 @@ def parse_arguments(args: list[str]) -> tuple[dict[str, str | None], list[str]]:
         'boot_arch': None,
         'boot_multiboot': None,
         'boot_pmufw': False,
+        'boot_fsbl': False,
         'dtb': None,
         'machine_path': None,
         'pmu_args': None,
@@ -269,6 +271,13 @@ def parse_arguments(args: list[str]) -> tuple[dict[str, str | None], list[str]]:
             known_args['boot_multiboot'] = boot_config['multiboot']
         if 'pmufw' in boot_config:
             known_args['boot_pmufw'] = True
+        if 'fsbl' in boot_config:
+            known_args['boot_fsbl'] = True
+
+    # Boot flow flags are mutually exclusive.
+    if known_args.get('boot_pmufw') and known_args.get('boot_fsbl'):
+        print("Error: -boot pmufw and -boot fsbl cannot be used together", file=sys.stderr)
+        sys.exit(1)
      
     # If -nokernel is set, remove the -kernel value
     if known_args.get('nokernel'):
@@ -1240,10 +1249,12 @@ def configure_zynqmp(known_args: dict[str, str | None], unknown_args: list[str],
         machine_path: Path to machine working directory for extracted files
     """
     
-    # Default behavior is FSBL boot; -boot pmufw enables legacy direct loading.
-    fsbl_boot = not bool(known_args.get('boot_pmufw'))
-    if not fsbl_boot:
-        print("Using legacy zynqmp boot flow (-boot pmufw): FSBL is ignored; pmufw and applications are directly loaded")
+    # Default behavior is PMUFW direct loading; -boot fsbl enables FSBL boot.
+    fsbl_boot = bool(known_args.get('boot_fsbl'))
+    if fsbl_boot:
+        print("Using zynqmp FSBL boot flow: boot.bin partitions are loaded by FSBL")
+    else:
+        print("Using zynqmp PMUFW boot flow: FSBL is skipped and PMUFW plus applications are directly loaded")
 
     # Get boot mode description
     boot_mode_name = get_boot_mode_name(known_args['boot_arch'], known_args.get('boot_mode'))
@@ -2290,6 +2301,9 @@ def main() -> None:
     # Validate zynqmp-specific boot options
     if known_args.get('boot_pmufw') and boot_arch != 'zynqmp':
         print("Error: -boot pmufw is only supported for zynqmp", file=sys.stderr)
+        sys.exit(1)
+    if known_args.get('boot_fsbl') and boot_arch != 'zynqmp':
+        print("Error: -boot fsbl is only supported for zynqmp", file=sys.stderr)
         sys.exit(1)
     
     # Now that we have done basic validation, we should ensure the required
