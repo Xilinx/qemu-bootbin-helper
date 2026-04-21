@@ -10,6 +10,8 @@
 # AMD FPGA Wrapper used to emulate on-chip-loader behavior, configure qemu,
 # and launch qemu for system emulation
 
+from __future__ import annotations
+
 import os
 import sys
 import subprocess
