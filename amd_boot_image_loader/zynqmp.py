@@ -1007,13 +1007,6 @@ class ZynqmpBootImageLoader(BootImageLoader):
                     if not partition_header.verify_checksum():
                         raise ValueError(f"Partition header checksum verification failed for '{image_header.image_name}'")
                     
-                    # Check for encrypted partition by reading the encryption header signature
-                    data_byte_offset = partition_header.get_data_offset_bytes()
-                    self._safe_seek(self.image_path_offset + data_byte_offset, ZynqmpPartitionHeader.ENCRYPTION_HEADER_SIZE)
-                    header_check = self.image_fd.read(ZynqmpPartitionHeader.ENCRYPTION_HEADER_SIZE)
-                    if header_check == ZynqmpPartitionHeader.ENCRYPTION_HEADER:
-                        raise ValueError(f"Partition '{image_header.image_name}' is encrypted. Encrypted partitions are not supported.")
-                    
                     partition_headers.append(partition_header)
                     
                     # Move to next partition header for this image
