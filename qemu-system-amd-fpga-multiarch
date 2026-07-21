@@ -1596,14 +1596,14 @@ def configure_zynqmp(known_args: dict[str, str | None], unknown_args: list[str],
             sys.exit(1)
     
     if fsbl_boot:
-        apu_args += " -global xlnx,zynqmp-boot.use-pmufw=false"
-        apu_args += " -global xlnx,zynqmp-boot.load-pmufw-cfg=false"
-        apu_args += " -global xlnx,zynqmp-boot.cpu-num=0"
+        apu_args += " -global xlnx-zynqmp-boot.use-pmufw=false"
+        apu_args += " -global xlnx-zynqmp-boot.load-pmufw-cfg=false"
+        apu_args += " -global xlnx-zynqmp-boot.cpu-num=0"
     else:
         # Configure boot settings based on whether PMU firmware is present
         if pmu_args:
             # Note if we're running with pmu-firmware, the following starts the system
-            apu_args += " -global xlnx,zynqmp-boot.cpu-num=0 -global xlnx,zynqmp-boot.use-pmufw=true"
+            apu_args += " -global xlnx-zynqmp-boot.cpu-num=0 -global xlnx-zynqmp-boot.use-pmufw=true"
         else:
             # If no PMU firmware is provided, we need to start the Cortex-A53 manually with:
             apu_args += " -device loader,addr=0xfd1a0104,data=0x8000000e,data-len=4" # CPU_RST_CTRL register, release Cortex-A53 from reset
