@@ -1610,21 +1610,39 @@ def configure_zynqmp(known_args: dict[str, str | None], unknown_args: list[str],
     
     global QEMU_APU_ARGS, QEMU_PMU_ARGS
     QEMU_APU_ARGS = unknown_args + [ "-hw-dtb", known_args.get('dtb') ] + apu_args.split()
-    
+
+    clock_args = []
+    if not fsbl_boot:
+        # See UG1087 - Zynq UltraScale+ Devices Register Reference
+        # The PMUFW direct-load flow skips the FSBL, so initialize registers that
+        # FSBL would normally program.
+        #
+        # CRF_APB (0xfd1a0000)
+        #   0x0074: DP_AUDIO_REF_CTRL
+        #   0x007c: DP_STC_REF_CTRL
+        # CRL_APB (0xff5e0000)
+        #   0x0030: RPLL_CTRL
+        #   0x0048: RPLL_TO_FPD_CTRL
+        #   0x0108: PSSYSMON_REF_CTRL
+        clock_args = [
+            "-device", "loader,addr=0xFD1A0074,data-len=4,data=0x01010f03",
+            "-device", "loader,addr=0xFD1A007C,data-len=4,data=0x01010e03",
+            "-device", "loader,addr=0xFF5E0030,data-len=4,data=0x00012d00",
+            "-device", "loader,addr=0xFF5E0048,data-len=4,data=0x00000200",
+            "-device", "loader,addr=0xFF5E0108,data-len=4,data=0x01011e02",
+        ]
+
     if known_args.get('pmu_args'):
         QEMU_PMU_ARGS =  [ "-hw-dtb", known_args.get('pmu_hw_dtb') ]
         QEMU_PMU_ARGS += [ "-kernel", known_args.get('pmu_kernel') ]
-        # Not sure why this is needed
-        QEMU_PMU_ARGS += [ "-device", "loader,addr=0xfd1a0074,data=0x1011003,data-len=4" ] # DP_AUDIO_REF_CTRL?
-        QEMU_PMU_ARGS += [ "-device", "loader,addr=0xfd1a007C,data=0x1010f03,data-len=4" ] # DP_STC_REF_CTRL?
+        QEMU_PMU_ARGS += clock_args
         QEMU_PMU_ARGS += known_args.get('pmu_unknown')
         # Append any PMU partitions extracted from boot.bin
         if pmu_args:
             QEMU_PMU_ARGS += pmu_args.split()
     elif pmu_args:
         # PMU partitions were extracted from boot.bin but no -pmu-args provided
-        # Create QEMU_PMU_ARGS with just the extracted PMU partitions
-        QEMU_PMU_ARGS = pmu_args.split()
+        QEMU_PMU_ARGS = clock_args + pmu_args.split()
 
 def configure_versal(known_args: dict[str, str | None], unknown_args: list[str], drives: dict[str, list[dict[str, str]]], machine_path: str) -> None:
     """Configure Versal boot settings and extract boot files.
